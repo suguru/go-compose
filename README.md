@@ -1,0 +1,178 @@
+# go-compose
+
+Run a small Compose stack in one foreground Go process using
+[go-linux](https://github.com/goccy/go-linux). Each service runs in its own
+Linux guest. Docker is not required.
+
+## Quick start
+
+Use Go 1.27.4 or newer. From the repository root, run
+
+```sh
+go build -o go-compose ./cmd/go-compose
+./go-compose -f testdata/smoke/compose.yaml config
+./go-compose -f testdata/smoke/compose.yaml up
+```
+
+The sample pulls BusyBox and starts a web server and a client. Look for
+`ready` under the `client` row, then run `curl -fsS http://127.0.0.1:8080/`
+in another terminal. Press **q** to stop the stack.
+
+Run `./go-compose` for help. Use `./go-compose up` to open the dashboard
+or `./go-compose up --no-tui` for prefixed console logs in scripts and CI.
+
+Without `-f`, all modes
+look for `compose.yaml` in the current directory, then `compose.yml`, `docker-compose.yaml`,
+then `docker-compose.yml`. The first match wins.
+`config` validates the supported syntax offline and prints startup order,
+images, dependencies, ports, and mounts.
+
+## Profiles and environment files
+
+Run the [lifecycle example](testdata/lifecycle/compose.yaml) from the repository root.
+
+```sh
+./go-compose -f testdata/lifecycle/compose.yaml --env-file testdata/lifecycle/local.env --profile check up --no-tui
+```
+
+The client waits for the web server to become healthy, prints
+`hello from dotenv`, and exits. Without `--profile check`, only the server runs.
+
+- Unprofiled services always run. Repeat `--profile` to select several profiles
+  or use `--profile '*'` for all. Explicit flags override comma-separated
+  `COMPOSE_PROFILES`. An active service cannot require a disabled dependency.
+- For YAML interpolation, shell values override the project’s `.env` beside
+  the Compose file. Explicit `--env-file` paths are relative to the working
+  directory and replace the default file. Later files take precedence.
+  Use `$VAR`, `${VAR:-default}`, `${VAR:?required}`, or `$$` for a literal dollar.
+  An unset variable without a default expands to an empty string.
+- Service `env_file` accepts a path or ordered list relative to the Compose file.
+  Later files override earlier ones. Explicit `environment` values win.
+  Project variables enter a guest only when referenced or explicitly passed.
+
+## Health checks and restarts
+
+Use `healthcheck.test` with a shell string, `[CMD, ...]`, or
+`[CMD-SHELL, ...]`. Checks run in the guest. Set `interval`, `timeout`
+(both default to 30s), `retries` (default 3), `start_period`, and optionally
+`start_interval`. Use `disable: true` or `[NONE]` to disable a check.
+Only explicit Compose checks run. The dashboard shows checking, healthy,
+and unhealthy states. A failed check alone does not trigger a restart.
+
+Long-form `depends_on` supports `service_started`, `service_healthy` and
+`service_completed_successfully`. A required unhealthy dependency fails
+startup. A successful one-shot dependency lets its dependents proceed.
+
+Set `restart` to `"no"` (default), `on-failure`, `on-failure:2`, `always`,
+or `unless-stopped`. Retries recreate the guest with the same mounts and
+back off from 100ms to 10s. The retry limit counts additional attempts.
+Both always-on policies last only while the foreground CLI runs.
+Ctrl-C cancels pending retries.
+
+## PostgreSQL example
+
+Start [PostgreSQL 17](testdata/postgres/compose.yaml) with a persistent named volume.
+
+```sh
+./go-compose -f testdata/postgres/compose.yaml up
+```
+
+On first startup, wait for `database system is ready to accept connections`
+after the IPv4 listener starts. The earlier temporary server initializes the
+database. From a second terminal, run
+
+```sh
+psql 'postgresql://app:localpass@127.0.0.1:15432/app' -c 'SELECT current_database(), current_user;'
+```
+
+These credentials are for local development only. Stop with Ctrl-C and rerun
+the same command to reuse `testdata/postgres/.go-compose/volumes/pgdata/`.
+The fixture sets the guest `postgres` UID to 1000 to match go-linux mount
+ownership. This change applies only inside the guest.
+
+## Image cache
+
+By default, `up` reuses converted images from the shared go-linux cache
+(`go-linux/images` under the OS user cache directory). A cache hit skips
+registry requests entirely, including for mutable tags like `latest`.
+Both plain and TUI modes accept the same policies.
+
+| Command | Behavior |
+| --- | --- |
+| `go-compose up --pull missing` | Default. Pull only references absent from the cache. |
+| `go-compose up --pull always` | Check the registry for updates and reuse unchanged images. |
+| `go-compose up --pull never` | Require cached images. Fail before startup if any are missing. |
+
+Run `up --pull always` when you want to refresh a tag. Only the base image
+is cached. Each run still starts fresh guests.
+
+## Dashboard
+
+The dashboard uses [Bubble Tea](https://github.com/charmbracelet/bubbletea).
+Select a service with **j/k** or **↓/↑**. Press **Enter** to collapse or
+expand its logs. Hidden logs continue updating. Press **r** to restart the
+selected running service in a fresh guest using its current image, mounts,
+and configuration. Other services keep running. Unmounted changes are lost.
+Restart the CLI to pick up Compose or dotenv edits.
+Press **q** for a clean exit or **Ctrl-C**
+to interrupt. Both wait for service shutdown. The dashboard includes
+uptime and published ports. Each service row shows its latest 12 log lines
+below it, combining stdout (`|`) and stderr (`!`). Scroll by service to see
+more when the terminal is short. `up --no-tui` still streams all output.
+
+Press **Space** on a service to inspect its image, mounts, dependencies,
+health settings, uptime, and restart count. CPU and memory charts show up
+to 60 samples, scaled to each metric’s peak since the last restart. Load
+averages and task counts come from the guest’s `/proc/loadavg`.
+
+The detail screen retains the latest 300 timestamped log lines per service
+across restarts in the current session. **Tab** toggles a larger log view.
+Use **↑/↓** or **PgUp/PgDn** to scroll, **←/→** to pan, and **End** to
+resume following new output. **Space** or **Esc** returns to the overview.
+**r** still restarts the selected service and **q** stops the stack.
+
+Each second the dashboard reads guest CPU
+counters from `/proc/stat` and calculates used memory as total minus available
+from `/proc/meminfo`. These are guest-wide measurements. Host overhead is
+excluded. A dash means there is no usable sample yet.
+
+## Volumes
+
+Run the [volume example](testdata/volumes/compose.yaml) twice with
+`./go-compose -f testdata/volumes/compose.yaml up --no-tui`. Each run appends one
+line from the read-only input to a named volume and copies the accumulated
+text to `testdata/volumes/output/messages.txt`.
+
+- **Bind directories** use `./input:/input:ro` or `./output:/output:rw`.
+  Paths are absolute or relative to the Compose file (`./` or `../`).
+  Writable binds create missing directories. Read-only sources must exist.
+  Review bind paths before running a stack. Writable mounts let the guest
+  change host files.
+- **Named volumes** use `history:/history` with `history: {}` under top-level
+  `volumes:`. Services in the same project directory share
+  `.go-compose/volumes/history/`. New volumes start empty and survive shutdown.
+- Long syntax accepts `type` (`bind` or `volume`), `source`, `target`, and
+  `read_only`. Mounts default to writable. Only directories are supported.
+  Anonymous volumes, external drivers, and copying image contents into new
+  volumes are unsupported.
+
+Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestVolumeSmoke ./internal/runner`
+to verify persistence and read-only enforcement in a temporary directory.
+
+## Scope
+
+- Use trusted public images with a Linux ARM64 variant. Guest CPU execution
+  is emulated. Guest writes outside mounted directories disappear when the process exits.
+- Set `image`, list-form `command`, string-valued `environment` mappings,
+  and absolute `working_dir`.
+- Short-form `depends_on` orders startup only. Services should retry until
+  dependencies are ready. Peers connect by service name on the private network.
+- Quote TCP mappings like `"8080:80"`. Host listeners bind to 127.0.0.1 only.
+  Guest outbound internet access is disabled.
+- An exit without a pending retry stops the stack, except successful jobs
+  required by completion conditions. Shutdown stops dependents first.
+  Detached mode and builds are unsupported.
+
+See the [feature matrix](IMPLEMENTATION_PLAN.md) for future scope.
+Run `go test ./...` and `go vet ./...` for local checks.
+Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestSmoke ./internal/runner` with port 8080 free for the real-image check.

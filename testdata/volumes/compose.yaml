@@ -1,0 +1,20 @@
+services:
+  files:
+    image: busybox:1.37
+    volumes:
+      - ./input:/input:ro
+      - type: bind
+        source: ./output
+        target: /output
+      - history:/history
+    command:
+      - sh
+      - -ec
+      - |
+        if touch /input/unexpected 2>/dev/null; then exit 1; fi
+        cat /input/message.txt >> /history/messages.txt
+        cp /history/messages.txt /output/messages.txt
+        wc -l /output/messages.txt
+
+volumes:
+  history: {}

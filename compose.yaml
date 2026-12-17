@@ -1,0 +1,9 @@
+services:
+  web:
+    image: busybox:1.37
+    command: ["sh", "-c", "echo ready > /tmp/index.html && exec httpd -f -p 80 -h /tmp"]
+    ports: ["8080:80"]
+  client:
+    image: busybox:1.37
+    depends_on: [web]
+    command: ["sh", "-c", "until wget -qO- http://web/; do sleep 1; done; exec sleep 3600"]

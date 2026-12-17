@@ -1,0 +1,152 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/suguru/go-compose/internal/compose"
+	"github.com/suguru/go-compose/internal/monitor"
+	"github.com/suguru/go-compose/internal/runner"
+)
+
+func main() { os.Exit(run(os.Args[1:])) }
+func run(args []string) int {
+	flags := flag.NewFlagSet("go-compose", flag.ContinueOnError)
+	var file string
+	specified := false
+	flags.Func("f", "Compose file (default search: compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml)", func(v string) error {
+		if specified {
+			return errors.New("only one Compose file is supported")
+		}
+		specified = true
+		file = v
+		return nil
+	})
+	var options compose.Options
+	flags.Func("profile", "Enable a service profile (repeatable, * for all)", func(v string) error {
+		if v == "" {
+			return errors.New("expected profile name")
+		}
+		options.Profiles = append(options.Profiles, v)
+		return nil
+	})
+	flags.Func("env-file", "Read project variables from a dotenv file (repeatable)", func(v string) error {
+		options.EnvFiles = append(options.EnvFiles, v)
+		return nil
+	})
+	policy := runner.PullMissing
+	pullSet := false
+	flags.Func("pull", "Image policy: missing (default), always, never", func(v string) error {
+		policy = runner.PullPolicy(v)
+		pullSet = true
+		if !policy.Valid() {
+			return fmt.Errorf("expected missing, always or never")
+		}
+		return nil
+	})
+	tui := flags.Bool("tui", true, "show live guest metrics and logs")
+	noTUI := flags.Bool("no-tui", false, "stream prefixed console logs without the dashboard")
+	flags.Usage = func() {
+		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE] [--env-file FILE] [--profile NAME] config | up [--no-tui] [--pull POLICY]")
+		fmt.Fprintln(flags.Output(), "config validates the stack. up starts the dashboard. Use up --no-tui for console logs.")
+		flags.PrintDefaults()
+	}
+	var action string
+	for {
+		if err := flags.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		if action != "" || flags.Arg(0) == "" {
+			flags.Usage()
+			return 2
+		}
+		action = flags.Arg(0)
+		args = flags.Args()[1:]
+	}
+	if action == "" {
+		flags.SetOutput(os.Stdout)
+		flags.Usage()
+		return 0
+	}
+	var tuiSet, noTUISet bool
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "tui":
+			tuiSet = true
+		case "no-tui":
+			noTUISet = true
+		}
+	})
+	if tuiSet && noTUISet {
+		fmt.Fprintln(os.Stderr, "use either --tui or --no-tui")
+		return 2
+	}
+	if action != "up" && (action != "config" || tuiSet || noTUISet || pullSet) {
+		flags.Usage()
+		return 2
+	}
+	data, err := readComposeFile(file, specified)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	plan, warnings, err := options.Parse(data, filepath.Dir(file))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(os.Stderr, "warning:", w)
+	}
+	if action == "config" {
+		for _, s := range plan {
+			fmt.Printf("%s  image=%s  depends_on=%v  ports=%v  volumes=%v profiles=%v restart=%s healthcheck=%t\n", s.Name, s.Image, s.Depends, s.Ports, s.Volumes, s.Profiles, s.RestartPolicy(), s.Health != nil)
+		}
+		return 0
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if *tui && !*noTUI {
+		err = monitor.Live(ctx, plan, policy.Run)
+	} else {
+		fmt.Fprintln(os.Stderr, "Loopback ports only. Unhandled exits stop the stack. Ctrl-C to stop.")
+		err = policy.Run(ctx, plan, monitor.Plain{})
+	}
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return 130
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &exit) && exit.ExitCode() > 0 {
+			return exit.ExitCode()
+		}
+		return 1
+	}
+	return 0
+}
+
+func readComposeFile(file string, specified bool) ([]byte, error) {
+	if specified {
+		return os.ReadFile(file)
+	}
+	for _, name := range []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		data, err := os.ReadFile(name)
+		if !errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+	}
+	return nil, errors.New("no Compose file found: tried compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml")
+}

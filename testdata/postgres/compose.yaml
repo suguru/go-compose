@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:17-alpine
+    # go-linux presents mounted files as UID 1000. Match it inside the guest.
+    command:
+      - sh
+      - -ec
+      - |
+        sed -i 's/^postgres:x:[0-9]*:/postgres:x:1000:/' /etc/passwd
+        exec docker-entrypoint.sh postgres
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: localpass
+      POSTGRES_DB: app
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata: {}

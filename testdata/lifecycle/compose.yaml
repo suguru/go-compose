@@ -1,0 +1,21 @@
+services:
+  web:
+    image: busybox:${BUSYBOX_TAG:-1.37}
+    env_file: web.env
+    environment:
+      MESSAGE: "${GREETING:-ready}"
+    command: ["sh", "-ec", 'echo "$$MESSAGE" > /tmp/index.html; exec httpd -f -p 80 -h /tmp']
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'wget -qO- http://127.0.0.1/ | grep -Fq "$$MESSAGE"']
+      interval: 1s
+      timeout: 2s
+      retries: 3
+  client:
+    profiles: [check]
+    image: busybox:${BUSYBOX_TAG:-1.37}
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["wget", "-qO-", "http://web/"]
+    restart: on-failure:2

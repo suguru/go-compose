@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"os"
@@ -24,7 +24,7 @@ func TestCLI(t *testing.T) {
 		{[]string{"up", "--pull", "sometimes"}, 2},
 		{[]string{"config", "-f", file, "--pull", "always"}, 2},
 	} {
-		if n := run(tc.args); n != tc.want {
+		if n := Run(tc.args); n != tc.want {
 			t.Errorf("%v: %d", tc.args, n)
 		}
 	}
@@ -32,7 +32,7 @@ func TestCLI(t *testing.T) {
 
 func TestComposeFileFallback(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if run([]string{"config"}) != 2 {
+	if Run([]string{"config"}) != 2 {
 		t.Fatal("expected missing file error")
 	}
 	for _, name := range []string{"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"} {
@@ -43,20 +43,20 @@ func TestComposeFileFallback(t *testing.T) {
 		if err != nil || string(data) != "services: {web: {image: busybox}} # "+name {
 			t.Fatalf("expected %s, got %s (%v)", name, data, err)
 		}
-		if run([]string{"config"}) != 0 {
+		if Run([]string{"config"}) != 0 {
 			t.Fatalf("could not load %s", name)
 		}
 	}
 	if err := os.WriteFile("compose.yaml", []byte("invalid: true"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if run([]string{"config"}) != 2 {
+	if Run([]string{"config"}) != 2 {
 		t.Fatal("invalid primary file should fail")
 	}
-	if run([]string{"config", "-f", "docker-compose.yml"}) != 0 {
+	if Run([]string{"config", "-f", "docker-compose.yml"}) != 0 {
 		t.Fatal("explicit file should win")
 	}
-	if run([]string{"config", "-f", "missing.yaml"}) != 2 {
+	if Run([]string{"config", "-f", "missing.yaml"}) != 2 {
 		t.Fatal("missing explicit file should fail")
 	}
 }
@@ -76,14 +76,14 @@ func TestUpDefaultsToTUI(t *testing.T) {
 	defer func() { os.Stdin = old }()
 	// A noninteractive terminal must fail before the runner creates mounts.
 	for _, args := range [][]string{{"up", "--pull", "never"}, {"-f", "compose.yaml", "up", "--tui", "--pull", "never"}} {
-		if code := run(args); code != 1 {
+		if code := Run(args); code != 1 {
 			t.Fatalf("%v: expected non-terminal error, got %d", args, code)
 		}
 	}
 	if _, err := os.Stat("output"); !os.IsNotExist(err) {
 		t.Fatal("unexpected console startup")
 	}
-	if code := run([]string{"up", "--no-tui", "--pull", "never"}); code != 1 {
+	if code := Run([]string{"up", "--no-tui", "--pull", "never"}); code != 1 {
 		t.Fatalf("expected cache miss, got %d", code)
 	}
 	if _, err := os.Stat("output"); err != nil {

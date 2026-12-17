@@ -4,12 +4,25 @@ Run a small Compose stack in one foreground Go process using
 [go-linux](https://github.com/goccy/go-linux). Each service runs in its own
 Linux guest. Docker is not required.
 
-## Quick start
+## Install
 
-Use Go 1.27.4 or newer. From the repository root, run
+With Go 1.27.4 or newer, run
 
 ```sh
-go build -o go-compose ./cmd/go-compose
+go install github.com/suguru/go-compose@latest
+go-compose --help
+```
+
+To install from a local checkout, run `go install .` at the repository root.
+Ensure `go env GOBIN` points to a directory on your `PATH`. If it is empty,
+Go installs the binary in `$(go env GOPATH)/bin` by default.
+
+## Quick start
+
+To try the bundled example from a checkout, run
+
+```sh
+go build -o go-compose .
 ./go-compose -f testdata/smoke/compose.yaml config
 ./go-compose -f testdata/smoke/compose.yaml up
 ```

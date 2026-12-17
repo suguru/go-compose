@@ -1,3 +1,5 @@
 /go-compose
 .go-compose/
 .env
+/dist/
+/.release-notices/

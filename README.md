@@ -6,7 +6,12 @@ Linux guest. Docker is not required.
 
 ## Install
 
-With Go 1.27.4 or newer, run
+Download the archive for your host from [GitHub Releases](https://github.com/suguru/go-compose/releases).
+Choose `darwin` for macOS or `linux` for Linux, and `arm64` for Apple Silicon
+or ARM64, or `amd64` for x86-64. Compare the archive’s SHA-256 digest with
+`checksums.txt`, then extract `go-compose` into a directory on your `PATH`.
+
+Alternatively, with Go 1.27.4 or newer, run
 
 ```sh
 go install github.com/suguru/go-compose@latest
@@ -189,3 +194,21 @@ to verify persistence and read-only enforcement in a temporary directory.
 See the [feature matrix](IMPLEMENTATION_PLAN.md) for future scope.
 Run `go test ./...` and `go vet ./...` for local checks.
 Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestSmoke ./internal/runner` with port 8080 free for the real-image check.
+
+## Publishing releases
+
+The [release workflow](.github/workflows/release.yml) runs tests and publishes
+to GitHub Releases when a version tag such as `v0.1.0` is pushed. Tags such
+as `v0.1.0-rc.1` produce prereleases. Each release includes four binary
+archives with dependency notices, a source archive, and `checksums.txt`.
+
+To preview the archives locally with GoReleaser v2.20.6, run
+
+```sh
+goreleaser check
+goreleaser release --snapshot --clean --parallelism 2
+(cd dist && shasum -a 256 -c checksums.txt)
+```
+
+Snapshot mode replaces generated files in `dist/` without publishing.
+To publish, tag the intended commit and push that tag to GitHub.

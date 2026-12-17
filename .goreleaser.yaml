@@ -1,0 +1,36 @@
+version: 2
+project_name: go-compose
+
+before:
+  hooks:
+    - bash scripts/release-notices.sh
+
+builds:
+  - main: .
+    binary: go-compose
+    env:
+      - CGO_ENABLED=0
+      - GOWORK=off
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - src: .release-notices
+        dst: notices
+
+source:
+  enabled: true
+  name_template: "{{ .ProjectName }}_{{ .Version }}_source"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+release:
+  prerelease: auto

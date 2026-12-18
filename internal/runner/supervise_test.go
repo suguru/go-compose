@@ -189,3 +189,52 @@ func TestParallelStartupFollowsEachDependency(t *testing.T) {
 		t.Fatalf("closed %v, err %v", closed, err)
 	}
 }
+
+type interactiveObserver struct {
+	silent
+	requests chan string
+	onExit   func(string, error)
+}
+
+func (o interactiveObserver) Reloads() <-chan string               { return o.requests }
+func (o interactiveObserver) ProcessExited(name string, err error) { o.onExit(name, err) }
+
+func TestInteractiveExitWaitsForReloadAndQuit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	plan := []compose.Service{
+		{Name: "init"},
+		{Name: "app", Depends: []string{"init"}, Conditions: map[string]string{"init": "service_completed_successfully"}},
+	}
+	failure := errors.New("init failed")
+	var starts, closed, exits []string
+	o := interactiveObserver{requests: make(chan string, 1)}
+	o.onExit = func(name string, err error) {
+		exits = append(exits, name)
+		if !slices.Equal(closed, exits) {
+			t.Errorf("exits %v, closed %v", exits, closed)
+		}
+		switch len(exits) {
+		case 1:
+			if !errors.Is(err, failure) {
+				t.Errorf("first exit: %v", err)
+			}
+			o.requests <- "init"
+		case 3:
+			o.requests <- "app"
+		case 4:
+			cancel()
+		}
+	}
+	err := supervise(ctx, plan, o, func(_ context.Context, s compose.Service) (process, io.Closer, error) {
+		starts = append(starts, s.Name)
+		var err error
+		if len(starts) == 1 {
+			err = failure
+		}
+		return stub(true, err), closer(func() error { closed = append(closed, s.Name); return nil }), nil
+	})
+	if !errors.Is(err, context.Canceled) || !slices.Equal(starts, []string{"init", "init", "app", "app"}) || !slices.Equal(starts, exits) {
+		t.Fatal(err, starts, exits)
+	}
+}

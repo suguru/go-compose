@@ -71,6 +71,10 @@ func (m model) logRows() int { return max(0, m.height-3-m.infoLines()) }
 // logEnd is an absolute line number. New output won't move the reader's
 // position while scrolling. Zero follows the latest output.
 func (m *model) detailKey(key tea.KeyPressMsg) bool {
+	d := m.dashboard
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := d.rows[m.plan[m.selected].Name]
 	delta := 0
 	switch key.Keystroke() {
 	case "esc":
@@ -78,7 +82,7 @@ func (m *model) detailKey(key tea.KeyPressMsg) bool {
 	case "tab":
 		m.logsOnly = !m.logsOnly
 	case "end", "G":
-		m.logEnd = 0
+		r.logEnd = 0
 	case "home", "g":
 		delta = -historyLimit
 	case "up", "k":
@@ -90,26 +94,22 @@ func (m *model) detailKey(key tea.KeyPressMsg) bool {
 	case "pgdown":
 		delta = max(1, m.logRows()-1)
 	case "left", "h":
-		m.column = max(0, m.column-16)
+		r.column = max(0, r.column-16)
 	case "right", "l":
-		m.column = min(8192, m.column+16)
+		r.column = min(8192, r.column+16)
 	case "enter": // Keep the overview's fold state.
 	default:
 		return false
 	}
 	if delta != 0 {
-		d := m.dashboard
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		r := d.rows[m.plan[m.selected].Name]
 		firstEnd := r.totalLogs - len(r.logs) + m.logRows()
-		end := m.logEnd
+		end := r.logEnd
 		if end == 0 {
 			end = r.totalLogs
 		}
-		m.logEnd = max(firstEnd, max(firstEnd, end)+delta)
-		if m.logEnd >= r.totalLogs {
-			m.logEnd = 0
+		r.logEnd = max(firstEnd, max(firstEnd, end)+delta)
+		if r.logEnd >= r.totalLogs {
+			r.logEnd = 0
 		}
 	}
 	return true
@@ -122,7 +122,7 @@ func (m model) drawDetail(line func(string, string)) {
 	if !r.started.IsZero() {
 		age = time.Since(r.started).Truncate(time.Second).String()
 	}
-	line("1;36", fmt.Sprintf(" %s   %s   up %s   restarts %d", s.Name, r.state, age, r.restarts))
+	line("1;36", fmt.Sprintf(" %s   %s   up %s   restarts %d", s.Name, r.state+r.exitCode, age, r.restarts))
 	line("2", " Esc back  Tab logs  ↑↓ scroll  ←→ pan  End live  r reload  q stop")
 	info := m.infoLines()
 	add := func(style, text string) {
@@ -185,8 +185,8 @@ func (m model) drawDetail(line func(string, string)) {
 	count := m.logRows()
 	end := len(r.logs)
 	mode := "LIVE"
-	if m.logEnd > 0 {
-		end = min(end, max(count, m.logEnd-(r.totalLogs-len(r.logs))))
+	if r.logEnd > 0 {
+		end = min(end, max(count, r.logEnd-(r.totalLogs-len(r.logs))))
 		mode = fmt.Sprintf("PAUSED  +%d", len(r.logs)-end)
 	}
 	line("1;36", fmt.Sprintf(" LOGS  %s    %d lines   %d stderr   %d retained", mode, r.totalLogs, r.stderrLogs, len(r.logs)))
@@ -199,8 +199,8 @@ func (m model) drawDetail(line func(string, string)) {
 			style = "33"
 		}
 		text := entry.text
-		if m.column > 0 {
-			text = ansi.TruncateLeft(text, m.column, "…")
+		if r.column > 0 {
+			text = ansi.TruncateLeft(text, r.column, "…")
 		}
 		line(style, " "+entry.at.Format("15:04:05")+" "+entry.marker()+" "+text)
 	}

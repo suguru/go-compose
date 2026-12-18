@@ -76,8 +76,10 @@ or starting guests. Each service needs `image` or `build`.
 | Deployment and host controls | Unsupported | No `deploy`, scaling, resource limits, privileged mode, devices, host networking, `secrets` or `configs`. |
 
 Use trusted images and build contexts. Guest writes outside mounted
-directories disappear when the guest exits. An exit without a pending retry
-stops the stack, except for successful jobs required by completion conditions.
+directories disappear when the guest exits. The dashboard stays open when a
+service exits, even after all services have stopped. It shows exit codes and
+keeps logs available until you quit. With `--no-tui`, an exit without a pending
+retry stops the stack, except for successful jobs required by completion conditions.
 Shutdown stops dependents first.
 
 See the [implementation plan](IMPLEMENTATION_PLAN.md) for future scope.
@@ -405,14 +407,16 @@ fresh guests, including when the image comes from the cache.
 The dashboard uses [Bubble Tea](https://github.com/charmbracelet/bubbletea).
 Select a service with **j/k** or **↓/↑**. Press **Enter** to collapse or
 expand its logs. Hidden logs continue updating. Press **r** to restart the
-selected running service in a fresh guest using its current image, mounts,
+selected running or exited service in a fresh guest using its current image, mounts,
 and configuration. Other services keep running. Unmounted changes are lost.
 Restart the CLI to pick up Compose or dotenv edits.
 Press **q** for a clean exit or **Ctrl-C**
 to interrupt. Both wait for service shutdown. The dashboard includes
 uptime and published ports. Each service row shows its latest 12 log lines
 below it, combining stdout (`|`) and stderr (`!`). Scroll by service to see
-more when the terminal is short. `up --no-tui` still streams all output.
+more when the terminal is short. Once a service’s image is ready, the
+dashboard clears its pull and build logs and follows application output.
+`up --no-tui` still streams all output.
 
 Press **Space** on a service to inspect its image, mounts, dependencies,
 health settings, uptime, and restart count. CPU and memory charts show up

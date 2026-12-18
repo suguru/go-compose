@@ -201,3 +201,60 @@ func TestDashboardFollowsPull(t *testing.T) {
 		t.Fatal(frame)
 	}
 }
+
+func TestPreparedClearsOnlyServicePreparationLogs(t *testing.T) {
+	for _, state := range []string{"pulling", "building"} {
+		t.Run(state, func(t *testing.T) {
+			d := &dashboard{rows: map[string]*row{"app": {}, "db": {}}}
+			m := model{dashboard: d, plan: []compose.Service{{Name: "app"}, {Name: "db"}}, width: 100, height: 10, detail: true, logsOnly: true}
+			fmt.Fprintln(d.Output("db", false), "other service")
+			d.State("app", state)
+			fmt.Fprint(d.Output("app", true), strings.Repeat("progress\n", 20))
+			m.detailKey(tea.KeyPressMsg{Code: tea.KeyHome})
+			m.detailKey(tea.KeyPressMsg{Code: tea.KeyRight})
+			d.State("app", "prepared")
+			d.State("app", "starting")
+			fmt.Fprintln(d.Output("app", false), "first line")
+			d.State("app", "running")
+			frame := ansi.Strip(m.frame())
+			if !strings.Contains(frame, "LIVE") || !strings.Contains(frame, "1 lines   0 stderr") || !strings.Contains(frame, "first line") || strings.Contains(frame, "progress") {
+				t.Fatal(frame)
+			}
+			m.detail = false
+			d.State("app", "restarting")
+			d.State("app", "starting")
+			frame = ansi.Strip(m.frame())
+			if !strings.Contains(frame, "first line") || !strings.Contains(frame, "other service") || strings.Contains(frame, "progress") {
+				t.Fatal(frame)
+			}
+		})
+	}
+}
+
+type failedExit struct{ error }
+
+func (failedExit) ExitCode() int { return 17 }
+
+func TestDashboardRetainsExitedService(t *testing.T) {
+	d := &dashboard{rows: map[string]*row{"app": {}, "db": {state: "running"}}, reloads: make(chan string, 1)}
+	m := model{dashboard: d, plan: []compose.Service{{Name: "app"}, {Name: "db"}}, width: 100, height: 20}
+	for status, err := range map[string]error{"exited 0": nil, "failed 17": failedExit{fmt.Errorf("exit status 17")}} {
+		d.State("app", "running")
+		fmt.Fprintln(d.Output("app", false), "last message")
+		d.ProcessExited("app", err)
+		frame := ansi.Strip(m.frame())
+		if !strings.Contains(frame, "1/2 running") || !strings.Contains(frame, status) || !strings.Contains(frame, "last message") || !d.rows["app"].started.IsZero() {
+			t.Fatal(frame)
+		}
+		m.Update(tea.KeyPressMsg{Code: 'r'})
+		select {
+		case name := <-d.reloads:
+			if name != "app" {
+				t.Fatal(name)
+			}
+		default:
+			t.Fatal("missing reload")
+		}
+		d.State("app", "restarting")
+	}
+}

@@ -9,6 +9,11 @@ import (
 	"github.com/suguru/go-compose/internal/compose"
 )
 
+// Interactive observers keep the stack open to inspect or restart exited services.
+type exitObserver interface {
+	ProcessExited(name string, err error)
+}
+
 type attempt struct {
 	process
 	vm     io.Closer
@@ -220,14 +225,16 @@ func supervise(parent context.Context, plan []compose.Service, view Observer, st
 				continue
 			}
 			st := states[name]
-			if st == nil || st.current == nil {
+			if st == nil || (st.current == nil && st.status != "exited" && st.status != "completed") {
 				continue
 			}
 			old := st.current
 			st.current = nil
 			view.State(name, "restarting")
-			if err := old.close(); err != nil {
-				return fmt.Errorf("%s: reload: %w", name, err)
+			if old != nil {
+				if err := old.close(); err != nil {
+					return fmt.Errorf("%s: reload: %w", name, err)
+				}
 			}
 			st.status = ""
 			st.retries = 0
@@ -265,6 +272,14 @@ func supervise(parent context.Context, plan []compose.Service, view Observer, st
 				}()
 				continue
 			}
+			st.status = "exited"
+			if st.job && e.err == nil {
+				st.status = "completed"
+			}
+			if observer, ok := view.(exitObserver); ok {
+				observer.ProcessExited(s.Name, e.err)
+				continue
+			}
 			view.State(s.Name, "exited")
 			if e.err != nil {
 				return fmt.Errorf("%s: %w", s.Name, e.err)
@@ -272,7 +287,6 @@ func supervise(parent context.Context, plan []compose.Service, view Observer, st
 			if !st.job {
 				return nil
 			}
-			st.status = "completed"
 		default:
 			st.status = e.state
 			view.State(s.Name, st.status)

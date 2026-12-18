@@ -19,13 +19,20 @@ import (
 
 const logLimit = 12
 
+type logHistory struct {
+	logs                  []logEntry
+	totalLogs, stderrLogs int
+	logEnd, column        int
+}
+
 type row struct {
-	logs                            []logEntry
-	totalLogs, stderrLogs, restarts int
-	changed                         time.Time
-	metrics                         metrics
-	state, cpu, mem                 string
-	started                         time.Time
+	logHistory
+	restarts        int
+	changed         time.Time
+	metrics         metrics
+	state, cpu, mem string
+	exitCode        string
+	started         time.Time
 }
 
 func (r *row) preparing() bool { return r.state == "building" || r.state == "pulling" }
@@ -42,10 +49,28 @@ func (d *dashboard) reload(name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch d.rows[name].state {
-	case "running", "checking", "healthy", "unhealthy":
+	case "running", "checking", "healthy", "unhealthy", "exited", "failed":
 		select {
 		case d.reloads <- name:
 		default:
+		}
+	}
+}
+
+func (d *dashboard) ProcessExited(name string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := d.rows[name]
+	r.started = time.Time{}
+	r.cpu, r.mem = "—", "—"
+	r.state, r.exitCode = "exited", " 0"
+	if err != nil {
+		r.state, r.exitCode = "failed", ""
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &exit) {
+			r.exitCode = fmt.Sprintf(" %d", exit.ExitCode())
+		} else {
+			r.appendLog(true, cleanText(err.Error()))
 		}
 	}
 }
@@ -54,8 +79,12 @@ func (d *dashboard) State(name, state string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.rows[name]
-	r.state = state
+	r.state, r.exitCode = state, ""
 	r.changed = time.Now()
+	// Preparation succeeded. Start fresh before the process can emit output.
+	if state == "prepared" {
+		r.logHistory = logHistory{}
+	}
 	if state == "restarting" {
 		r.restarts++
 		r.metrics = metrics{}
@@ -72,16 +101,19 @@ func (d *dashboard) Output(name string, stderr bool) io.Writer {
 		line = cleanText(line)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		r := d.rows[name]
-		if len(r.logs) == historyLimit {
-			r.logs = r.logs[1:]
-		}
-		r.totalLogs++
-		if stderr {
-			r.stderrLogs++
-		}
-		r.logs = append(r.logs, logEntry{time.Now(), stderr, line})
+		d.rows[name].appendLog(stderr, line)
 	}}
+}
+
+func (r *row) appendLog(stderr bool, line string) {
+	if len(r.logs) == historyLimit {
+		r.logs = r.logs[1:]
+	}
+	r.totalLogs++
+	if stderr {
+		r.stderrLogs++
+	}
+	r.logs = append(r.logs, logEntry{time.Now(), stderr, line})
 }
 
 func (m model) frame() string {
@@ -116,7 +148,7 @@ func (m model) frame() string {
 	} else {
 		line("1;36", fmt.Sprintf(" GO-COMPOSE %d/%d running  Space details  j/k select  Enter logs  r reload  q stop", running, len(m.plan)))
 	}
-	line("2", " Loopback only  ·  Unhandled exits stop stack  ·  Guest metrics")
+	line("2", " Loopback only  ·  Exited services stay visible  ·  Guest metrics")
 	line("1", "    SERVICE          STATE         CPU        MEMORY    UPTIME   PORTS")
 	// Fit the selected service and its tail first, then include earlier
 	// services while their complete rows and logs still fit.
@@ -149,7 +181,7 @@ func (m model) frame() string {
 		switch r.state {
 		case "running", "healthy":
 			color = "32"
-		case "unhealthy":
+		case "unhealthy", "failed":
 			color = "31"
 		}
 		ports := ""
@@ -164,7 +196,7 @@ func (m model) frame() string {
 		if m.collapsed[s.Name] {
 			fold = "▸"
 		}
-		line(color, fmt.Sprintf("%s %s %-16.16s %-10s %6s %13s %9s   %s", cursor, fold, s.Name, r.state, r.cpu, r.mem, age, ports))
+		line(color, fmt.Sprintf("%s %s %-16.16s %-10s %6s %13s %9s   %s", cursor, fold, s.Name, r.state+r.exitCode, r.cpu, r.mem, age, ports))
 		if m.collapsed[s.Name] {
 			continue
 		}
@@ -190,7 +222,6 @@ type model struct {
 	stopping, quit          bool
 	detail, logsOnly        bool
 	lastPreparation         string
-	logEnd, column          int
 }
 
 func refresh() tea.Cmd {
@@ -208,8 +239,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if msg.Code == tea.KeySpace && !m.stopping && m.selected < len(m.plan) {
 			m.detail = !m.detail
-			m.logEnd = 0
-			m.column = 0
+			m.dashboard.mu.Lock()
+			r := m.dashboard.rows[m.plan[m.selected].Name]
+			r.logEnd, r.column = 0, 0
+			m.dashboard.mu.Unlock()
 			m.logsOnly = false
 			return m, nil
 		}

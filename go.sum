@@ -46,10 +46,10 @@ github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
 github.com/go-viper/mapstructure/v2 v2.5.0 h1:vM5IJoUAy3d7zRSVtIwQgBj7BiWtMPfmPEgAXnvj1Ro=
 github.com/go-viper/mapstructure/v2 v2.5.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
-github.com/goccy/go-linux v0.1.1 h1:s2i875vpeBjCZloOiAAODJG5c3GKWr5/Leq50gneOuc=
-github.com/goccy/go-linux v0.1.1/go.mod h1:FrupYzLyGH3GpWsQtK1+2DVwEhB/zYHhZxxRhQtDj9k=
-github.com/goccy/linuxwasm2go v0.1.0 h1:QJdvZI3+VVniyGU5iNpJ4dGQjndVVFxsz9+Ed3/82EI=
-github.com/goccy/linuxwasm2go v0.1.0/go.mod h1:zWUfv+mJ5rRb6ghj15dSuWJsJrL3ImO78Oxab91+VGg=
+github.com/goccy/go-linux v0.2.0 h1:9lSjqo4euD6blR7kcDSBK9t05OKL5WsMHr/0cybp6ZQ=
+github.com/goccy/go-linux v0.2.0/go.mod h1:+bQKrtVB6TxjKWv7dPoRVnqSNuNAXO9MVSflI0bW0AM=
+github.com/goccy/linuxwasm2go v0.2.0 h1:9BVP5aTSNv6sftb32OpuwI4lIBLqtzkwEHoQ2T+LhF8=
+github.com/goccy/linuxwasm2go v0.2.0/go.mod h1:zWUfv+mJ5rRb6ghj15dSuWJsJrL3ImO78Oxab91+VGg=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/google/go-containerregistry v0.22.0 h1:eGbCiPeYxAH/7WLLq6zTBALP0tUIFsoyRauhxXDJ53I=
@@ -84,8 +84,8 @@ github.com/sirupsen/logrus v1.10.2 h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBB
 github.com/sirupsen/logrus v1.10.2/go.mod h1:SLEg8TqYulVKKfIGHldVp2K2aYz2DKSVBq4g/H5bR7Q=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/suguru/go-linux-buildkit v0.1.0 h1:p4qU8p6OYlGip+lC/E33dhB5iQI1ygEASO1MDLevmoE=
-github.com/suguru/go-linux-buildkit v0.1.0/go.mod h1:xJ+1tn9VZLbSxxWVis9CZAtrWe1AYzxNc206JC4TQcI=
+github.com/suguru/go-linux-buildkit v0.2.0 h1:bZ3sFMWyE0Sdy5js4bfrb0M5EOejeXIv7AzzKaAELx4=
+github.com/suguru/go-linux-buildkit v0.2.0/go.mod h1:mNsJjJ/vxX2OjjAk7D8KOYDFXF6fo3EB+u8FxpVH5S0=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323 h1:r0p7fK56l8WPequOaR3i9LBqfPtEdXIQbUTzT55iqT4=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323/go.mod h1:3Iuxbr0P7D3zUzBMAZB+ois3h/et0shEz0qApgHYGpY=
 github.com/tonistiigi/go-csvvalue v0.0.0-20240814133006-030d3b2625d0 h1:2f304B10LaZdB8kkVEaoXvAMVan2tl9AiK4G0odjQtE=

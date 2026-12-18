@@ -263,7 +263,10 @@ mirror, go-compose gives the standard server entrypoint 1 GiB of guest RAM.
 With a writable mount at `/var/lib/mysql`, it defaults to `user: "1000:mysql"`.
 go-linux presents mounted files as UID 1000 and ignores guest ownership
 changes. This lets MySQL initialize a private data directory without
-changing host permissions. An explicit `user` takes precedence. Custom
+changing host permissions. When using this default user, go-compose creates
+a missing `/var/log/mysql` inside the guest before MySQL starts. If you mount
+that directory or a parent, ensure UID 1000 can write to the log directory.
+An explicit `user` takes precedence. Custom
 builds and entrypoint overrides keep their original runtime settings.
 
 ```yaml
@@ -301,8 +304,11 @@ psql 'postgresql://app:localpass@127.0.0.1:15432/app' -c 'SELECT current_databas
 
 These credentials are for local development only. Stop with Ctrl-C and rerun
 the same command to reuse `testdata/postgres/.go-compose/volumes/pgdata/`.
-The fixture sets the guest `postgres` UID to 1000 to match go-linux mount
-ownership. This change applies only inside the guest.
+For the official PostgreSQL server from Docker Hub or its public ECR mirror
+and for `pgvector/pgvector`, go-compose sets the guest `postgres` UID to 1000
+when `PGDATA` is on a writable volume or bind mount such as
+`./db:/var/lib/postgresql/data`. This preserves the entrypoint’s directory
+setup. Custom images and entrypoints use the general volume rules below.
 
 ## Build a local service
 
@@ -467,6 +473,18 @@ Run the [volume example](testdata/volumes/compose.yaml) twice with
 `./go-compose -f testdata/volumes/compose.yaml up --no-tui`. Each run appends one
 line from the read-only input to a named volume and copies the accumulated
 text to `testdata/volumes/output/messages.txt`.
+
+go-linux presents mounted files as UID 1000 and ignores guest `chown`.
+For writable directory mounts, go-compose inspects the original image
+directories in a temporary guest. If they identify one non-root service
+account, go-compose changes that account’s UID to 1000 inside the disposable
+service guest. For example, Redis can write snapshots and append-only files
+to `./redis-data:/data` without making the host directory world-writable.
+
+Automatic detection skips explicit Compose `user` settings, mounted account
+files, conflicting owners and images where UID 1000 is already taken.
+Programs that switch to a fixed numeric UID bypass account name resolution.
+If the image supports it, set `user: "1000"` for those services.
 
 - **Bind files** use `./opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro`
   or a long-form `type: bind` mount. Create the host file before starting.

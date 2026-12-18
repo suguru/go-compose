@@ -87,20 +87,33 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 	}
 	tools := sync.OnceValues(func() ([]byte, error) { return mountTools(ctx) })
 	return supervise(ctx, plan, view, func(ctx context.Context, s compose.Service) (process, io.Closer, error) {
-		args := program(s, images[s.Name].Config())
+		image := serviceImage{images[s.Name], s.UnsetEnv}
+		cfg := image.Config()
+		args := program(s, cfg)
 		if len(args) == 0 || args[0] == "" {
 			return nil, nil, fmt.Errorf("services.%s: no executable after command and entrypoint overrides", s.Name)
 		}
 		processConfig, limits := guestConfig(s, args)
 		vm, err := linux.New(linux.Config{
 			Limits:  limits,
-			Image:   serviceImage{images[s.Name], s.UnsetEnv},
+			Image:   image,
 			Mounts:  mounts[s.Name],
 			Process: processConfig,
 			Network: linux.NetworkConfig{Join: &network, Name: s.Name},
 		})
 		if err != nil {
 			return nil, nil, err
+		}
+		if processConfig.User == "" {
+			dirs := writableDirectories(s.Volumes, mounts[s.Name])
+			if err := prepareVolumeOwner(ctx, vm, image, dirs, needsPostgresUID(s, args, cfg.Env)); err != nil {
+				return nil, vm, fmt.Errorf("services.%s: prepare volume ownership: %w", s.Name, err)
+			}
+		}
+		if needsMySQLLogDir(s, processConfig) {
+			if err := prepareMySQLLogDir(ctx, vm); err != nil {
+				return nil, vm, fmt.Errorf("services.%s: %w", s.Name, err)
+			}
 		}
 		if len(files[s.Name]) > 0 || s.ShmSize > 0 {
 			data, err := tools()

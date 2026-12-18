@@ -2,7 +2,7 @@
 
 Run a small Compose stack in one foreground Go process using
 [go-linux](https://github.com/goccy/go-linux). Each service runs in its own
-Linux guest. Docker is not required.
+Linux guest. Docker is not required. See the [Compose support matrix](#compose-support-matrix).
 
 ## Install
 
@@ -44,6 +44,40 @@ look for `compose.yaml` in the current directory, then `compose.yml`, `docker-co
 then `docker-compose.yml`. The first match wins.
 `config` validates the supported syntax offline and prints startup order,
 images, dependencies, ports, and mounts.
+
+## Compose support matrix
+
+Run `go-compose -f compose.yaml config` to check your file offline. It validates
+the active services and prints their startup order without building images
+or starting guests. Each service needs `image` or `build`.
+
+| Feature | Support | Behavior and limits |
+| --- | --- | --- |
+| `config`, `build`, `up` | Partial | All enabled services, one instance each. `up` runs in the foreground with a [dashboard](#dashboard) or `--no-tui`. |
+| [Project files](#combine-compose-files) | Supported | Repeatable `-f`, top-level `name`, file-local YAML anchors and merge keys, and service field `!reset` and `!override`. |
+| [Profiles and interpolation](#profiles-and-environment-files) | Supported | `profiles`, `--profile`, `COMPOSE_PROFILES`, shell variables, `.env` and repeatable `--env-file`. |
+| `image` | Partial | Public Linux ARM64 images by tag or digest. Guest CPU execution is emulated on all hosts. |
+| [`build`](#build-a-local-service) | Partial | Local contexts with a root `Dockerfile`, `args` and `target`. A local build takes precedence over `image`. |
+| [`pull_policy`](#image-cache) | Partial | `missing`, `if_not_present`, `always`, `never` and `build`. Explicit `--pull` takes precedence. |
+| [`command`, `entrypoint`](#commands-and-guest-users) | Supported | Strings and argument lists, including empty overrides. Shell operators require an explicit guest shell. |
+| `user`, `working_dir` | Supported | Guest user and optional group by name or ID. Use an absolute guest directory. |
+| [`environment`, `env_file`](#profiles-and-environment-files) | Supported | String maps or lists, bare variable names, ordered files, optional files and raw values. |
+| [`depends_on`](#health-checks-and-restarts) | Partial | Short lists order startup only. Long syntax supports `service_started`, `service_healthy` and `service_completed_successfully`. Dependencies must be required. |
+| [`healthcheck`](#health-checks-and-restarts) | Partial | Explicit Compose checks, timing, retries and disabling. Image-defined checks do not run automatically. |
+| [`restart`](#health-checks-and-restarts) | Partial | `no`, `on-failure[:N]`, `always` and `unless-stopped` while the CLI runs. |
+| [`volumes`](#volumes) | Partial | Directory binds and project-local named volumes, short or long syntax, writable or read-only. |
+| Networking | Partial | One private network with service-name resolution. No custom networks, aliases or outbound guest internet access. |
+| `ports` | Partial | Fixed TCP mappings such as `"8080:80"` or `"127.0.0.1:8080:80"`. Listeners bind to loopback only. |
+| `version`, `x-*` | Ignored | Obsolete `version` emits a warning. Top-level and service extensions can hold reusable YAML defaults. |
+| Detached mode and service selection | Unsupported | No `up -d`, `up SERVICE`, `down`, `ps`, `exec`, `run` or `logs` commands. |
+| Deployment and host controls | Unsupported | No `deploy`, scaling, resource limits, privileged mode, devices, host networking, `secrets` or `configs`. |
+
+Use trusted images and build contexts. Guest writes outside mounted
+directories disappear when the guest exits. An exit without a pending retry
+stops the stack, except for successful jobs required by completion conditions.
+Shutdown stops dependents first.
+
+See the [implementation plan](IMPLEMENTATION_PLAN.md) for future scope.
 
 ## Combine Compose files
 
@@ -272,20 +306,8 @@ text to `testdata/volumes/output/messages.txt`.
 Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestVolumeSmoke ./internal/runner`
 to verify persistence and read-only enforcement in a temporary directory.
 
-## Scope
+## Development checks
 
-- Use trusted public images with a Linux ARM64 variant. Guest CPU execution
-  is emulated. Guest writes outside mounted directories disappear when the process exits.
-- Set `image` or `build` for each service. Use an absolute guest path for `working_dir`.
-- Short-form `depends_on` orders startup only. Services should retry until
-  dependencies are ready. Peers connect by service name on the private network.
-- Quote TCP mappings like `"8080:80"`. Host listeners bind to 127.0.0.1 only.
-  Guest outbound internet access is disabled.
-- An exit without a pending retry stops the stack, except successful jobs
-  required by completion conditions. Shutdown stops dependents first.
-  Detached mode is unsupported.
-
-See the [feature matrix](IMPLEMENTATION_PLAN.md) for future scope.
 Run `go test ./...` and `go vet ./...` for local checks.
 Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestSmoke ./internal/runner` with port 8080 free for the real-image check.
 

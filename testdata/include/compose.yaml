@@ -1,0 +1,10 @@
+include:
+  - jobs/compose.yaml
+
+services:
+  client:
+    image: busybox:1.37
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    command: ["echo", "client started"]

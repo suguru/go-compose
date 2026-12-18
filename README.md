@@ -55,6 +55,7 @@ or starting guests. Each service needs `image` or `build`.
 | --- | --- | --- |
 | `config`, `build`, `up` | Partial | All enabled services, one instance each. `up` runs in the foreground with a [dashboard](#dashboard) or `--no-tui`. |
 | [Project files](#combine-compose-files) | Supported | Repeatable `-f`, top-level `name`, file-local YAML anchors and merge keys, and service field `!reset` and `!override`. |
+| [`include`](#include-local-compose-projects) | Partial | Local files, nested includes, override lists, `project_directory` and `env_file`. Remote sources are unsupported. |
 | [Profiles and interpolation](#profiles-and-environment-files) | Supported | `profiles`, `--profile`, `COMPOSE_PROFILES`, shell variables, `.env` and repeatable `--env-file`. |
 | `image` | Partial | Public Linux ARM64 images by tag or digest. Guest CPU execution is emulated on all hosts. |
 | [`build`](#build-a-local-service) | Partial | Local contexts with a root `Dockerfile`, `args` and `target`. A local build takes precedence over `image`. |
@@ -105,6 +106,51 @@ The override replaces the command and changes one environment variable.
   available as `${COMPOSE_PROJECT_NAME}` during service interpolation.
   Named projects store volumes under `.go-compose/volumes-<name>/`.
   Unnamed projects keep using `.go-compose/volumes/`.
+
+## Include local Compose projects
+
+Use top-level [`include`](https://docs.docker.com/reference/compose-file/include/)
+to bring services and named volumes from another directory into the same
+stack. The [example](testdata/include/compose.yaml) waits for a job defined
+in [jobs/compose.yaml](testdata/include/jobs/compose.yaml).
+
+```yaml
+include:
+  - jobs/compose.yaml
+
+services:
+  client:
+    image: busybox:1.37
+    depends_on:
+      prepare:
+        condition: service_completed_successfully
+    command: ["echo", "client started"]
+```
+
+Run `./go-compose -f testdata/include/compose.yaml up --no-tui` to see
+`preparation complete` followed by `client started`.
+
+Each included file can include other files. Its directory is the default
+base for build contexts, bind mounts, service environment files and nested
+includes. All services share the root project's named volumes. Duplicate
+service or volume names across projects and include cycles are errors.
+
+Use the long form to merge overrides within one included project, change
+its base directory or supply interpolation defaults.
+
+```yaml
+include:
+  - path: [api/compose.yaml, api/dev.yaml]
+    project_directory: api
+    env_file: [api/defaults.env, api/dev.env]
+```
+
+Paths in the include entry are relative to the project declaring it.
+The files in `path` merge in order using the same rules as repeated `-f`.
+Without `env_file`, the included project reads its optional `.env`.
+Later environment files override earlier ones. The parent project's
+variables and shell values take precedence. Included defaults stay local
+to that project and its descendants.
 
 ## Commands and guest users
 

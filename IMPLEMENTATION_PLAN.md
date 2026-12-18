@@ -35,6 +35,7 @@ setting that changes behavior.
 | `version`, `x-*` | MVP | Warn on obsolete top-level version. Treat extensions as metadata only. |
 | `healthcheck`, long `depends_on` | Implemented | Explicit checks, healthy and completed dependency conditions. |
 | Interpolation, `.env`, `env_file` | Implemented | Shell and project variables, ordered files, explicit service overrides. |
+| `include` | Implemented | Nested local files, override lists, project directories and environment defaults. Reject cycles and conflicting resources. |
 | Project files | Implemented | Repeatable `-f`, per-file YAML anchors and merge keys, service field `!reset` and `!override`, top-level `name`. |
 | `pull_policy` | Implemented | `missing`, `if_not_present`, `always`, `never`, and `build` for local builds. |
 | Long-form `env_file` | Implemented | Path, optional files and raw values. |

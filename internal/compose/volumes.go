@@ -32,6 +32,9 @@ func declarations(n *yaml.Node, names map[string]bool) error {
 		if opts.Tag != "!!null" && (opts.Kind != yaml.MappingNode || len(opts.Content) != 0) {
 			return fmt.Errorf("volumes.%s: volume options unsupported", name)
 		}
+		if names[name] {
+			return fmt.Errorf("volumes.%s: conflicting volume declaration across Compose files", name)
+		}
 		names[name] = true
 		return nil
 	})
@@ -118,7 +121,7 @@ func parseVolume(item *yaml.Node, loc string) (Volume, error) {
 	return v, nil
 }
 
-func resolveVolumes(volumes []Volume, declared map[string]bool, dir, name, project string) error {
+func resolveVolumes(volumes []Volume, declared map[string]bool, dir, bindDir, name, project string) error {
 	for i := range volumes {
 		v := &volumes[i]
 		switch {
@@ -134,7 +137,7 @@ func resolveVolumes(volumes []Volume, declared map[string]bool, dir, name, proje
 		case filepath.IsAbs(v.Source):
 			v.HostPath = v.Source
 		default:
-			v.HostPath = filepath.Join(dir, v.Source)
+			v.HostPath = filepath.Join(bindDir, v.Source)
 		}
 	}
 	return nil

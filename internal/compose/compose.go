@@ -183,107 +183,143 @@ func (o Options) ParseFiles(files [][]byte, dir string) ([]Service, []string, er
 	if err != nil {
 		return nil, nil, err
 	}
-	declared := map[string]bool{}
 	root, project, err := loadProject(files, vars)
 	if err != nil {
 		return nil, nil, err
 	}
-	var warnings []string
-	pending := map[string]Service{}
-	names := map[string]bool{}
-	ports := map[int]string{}
-	err = mapping(root, "project", func(k string, n *yaml.Node) error {
+	p := planBuilder{
+		project:  project,
+		profiles: profiles,
+		pending:  map[string]Service{},
+		names:    map[string]bool{},
+		declared: map[string]bool{},
+		ports:    map[int]string{},
+		dirs:     map[string]string{},
+		active:   map[string]bool{},
+	}
+	src := projectSource{dir: dir, vars: vars, merged: len(files) > 1}
+	if err := p.collect(root, src); err != nil {
+		return nil, nil, err
+	}
+	return p.plan(dir)
+}
+
+// Assemble all local resources before checking references and startup order.
+type planBuilder struct {
+	project            string
+	profiles, warnings []string
+	pending            map[string]Service
+	names, declared    map[string]bool
+	ports              map[int]string
+	dirs               map[string]string
+	active             map[string]bool // canonical file paths on the current include chain
+}
+
+func (p *planBuilder) collect(root *yaml.Node, src projectSource) error {
+	if err := p.includes(root, src); err != nil {
+		return err
+	}
+	return mapping(root, "project", func(k string, n *yaml.Node) error {
 		switch {
-		case k == "name":
+		case k == "name" || k == "include":
 			return nil
 		case k == "version":
-			warnings = append(warnings, "version is obsolete and ignored")
+			p.warnings = append(p.warnings, "version is obsolete and ignored")
 		case strings.HasPrefix(k, "x-"):
 		case k == "volumes":
-			return declarations(n, declared)
+			return declarations(n, p.declared)
 		case k == "services":
 			return mapping(n, k, func(name string, node *yaml.Node) error {
-				if !namePattern.MatchString(name) || strings.HasSuffix(name, ".") || names[strings.ToLower(name)] {
-					return fmt.Errorf("services: invalid or conflicting name %q", name)
-				}
-				names[strings.ToLower(name)] = true
-				s := Service{Name: name, Project: project, Restart: "no"}
-				expand := func(key string, item *yaml.Node) error {
-					if len(files) > 1 { // Already expanded before merging.
-						return nil
-					}
-					return vars.expand(item, "services."+name+"."+key)
-				}
-				if err := mapping(node, "services."+name, func(key string, item *yaml.Node) error {
-					if key == "profiles" {
-						if err := expand(key, item); err != nil {
-							return err
-						}
-						return s.field(key, item)
-					}
-					return nil
-				}); err != nil {
-					return err
-				}
-				if !enabled(s.Profiles, profiles) {
-					return nil
-				}
-				if err := mapping(node, "services."+name, func(key string, item *yaml.Node) error {
-					if key == "profiles" || strings.HasPrefix(key, "x-") {
-						return nil
-					}
-
-					if err := expand(key, item); err != nil {
-						return err
-					}
-					if key == "build" {
-						b, err := parseBuild(item, dir, "services."+name+".build")
-						s.Build = b
-						return err
-					}
-					return s.field(key, item)
-				}); err != nil {
-					return err
-				}
-				if s.PullPolicy == "build" && s.Build == nil {
-					return fmt.Errorf("services.%s.pull_policy: build requires a build context", name)
-				}
-				if s.Image == "" && s.Build == nil {
-					return fmt.Errorf("services.%s.image: specify image or build", name)
-				}
-				for _, p := range s.Ports {
-					if owner := ports[p.Host]; owner != "" {
-						return fmt.Errorf("services.%s.ports: port %d already assigned to %s", name, p.Host, owner)
-					}
-					ports[p.Host] = name
-				}
-				if err := s.loadEnv(dir, vars); err != nil {
-					return fmt.Errorf("services.%s.env_file: %w", name, err)
-				}
-				pending[name] = s
-				return nil
+				return p.addService(name, node, src)
 			})
 		default:
 			return fmt.Errorf("%s: unsupported", k)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, nil, err
+}
+
+func (p *planBuilder) addService(name string, node *yaml.Node, src projectSource) error {
+	if p.names[strings.ToLower(name)] {
+		return fmt.Errorf("services.%s: conflicting service name across Compose files", name)
 	}
-	if len(pending) == 0 && len(names) > 0 {
+	if !namePattern.MatchString(name) || strings.HasSuffix(name, ".") {
+		return fmt.Errorf("services: invalid or conflicting name %q", name)
+	}
+	p.names[strings.ToLower(name)] = true
+	s := Service{Name: name, Project: p.project, Restart: "no"}
+	expand := func(key string, item *yaml.Node) error {
+		if src.merged { // Already expanded before merging.
+			return nil
+		}
+		return src.vars.expand(item, "services."+name+"."+key)
+	}
+	if err := mapping(node, "services."+name, func(key string, item *yaml.Node) error {
+		if key == "profiles" {
+			if err := expand(key, item); err != nil {
+				return err
+			}
+			return s.field(key, item)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !enabled(s.Profiles, p.profiles) {
+		return nil
+	}
+	if err := mapping(node, "services."+name, func(key string, item *yaml.Node) error {
+		if key == "profiles" || strings.HasPrefix(key, "x-") {
+			return nil
+		}
+
+		if err := expand(key, item); err != nil {
+			return err
+		}
+		if key == "build" {
+			b, err := parseBuild(item, src.dir, "services."+name+".build")
+			s.Build = b
+			return err
+		}
+		return s.field(key, item)
+	}); err != nil {
+		return err
+	}
+	if s.PullPolicy == "build" && s.Build == nil {
+		return fmt.Errorf("services.%s.pull_policy: build requires a build context", name)
+	}
+	if s.Image == "" && s.Build == nil {
+		return fmt.Errorf("services.%s.image: specify image or build", name)
+	}
+	for _, port := range s.Ports {
+		if owner := p.ports[port.Host]; owner != "" {
+			return fmt.Errorf("services.%s.ports: port %d already assigned to %s", name, port.Host, owner)
+		}
+		p.ports[port.Host] = name
+	}
+	if err := s.loadEnv(src.dir, src.vars); err != nil {
+		return fmt.Errorf("services.%s.env_file: %w", name, err)
+	}
+	p.pending[name] = s
+	p.dirs[name] = src.dir
+	return nil
+}
+
+func (p *planBuilder) plan(dir string) ([]Service, []string, error) {
+	pending := p.pending
+	if len(pending) == 0 && len(p.names) > 0 {
 		return nil, nil, fmt.Errorf("no active services: select a --profile")
 	}
 	if len(pending) == 0 {
 		return nil, nil, fmt.Errorf("services: at least one service required")
 	}
 	for _, s := range pending {
-		if err := resolveVolumes(s.Volumes, declared, dir, s.Name, project); err != nil {
+		if err := resolveVolumes(s.Volumes, p.declared, dir, p.dirs[s.Name], s.Name, p.project); err != nil {
 			return nil, nil, err
 		}
 		for _, d := range s.Depends {
 			if dep, ok := pending[d]; !ok {
-				if names[strings.ToLower(d)] {
+				if p.names[strings.ToLower(d)] {
 					return nil, nil, fmt.Errorf("services.%s.depends_on: %s disabled by profiles", s.Name, d)
 				}
 				return nil, nil, fmt.Errorf("services.%s.depends_on: unknown service %q", s.Name, d)
@@ -306,5 +342,5 @@ func (o Options) ParseFiles(files [][]byte, dir string) ([]Service, []string, er
 		plan = append(plan, pending[next])
 		delete(pending, next)
 	}
-	return plan, warnings, nil
+	return plan, p.warnings, nil
 }

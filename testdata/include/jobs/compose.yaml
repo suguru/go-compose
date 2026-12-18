@@ -1,0 +1,5 @@
+services:
+  prepare:
+    image: busybox:1.37
+    env_file: job.env
+    command: ["sh", "-ec", 'echo "$$MESSAGE"']

@@ -561,3 +561,8 @@ goreleaser release --snapshot --clean --parallelism 2
 
 Snapshot mode replaces generated files in `dist/` without publishing.
 To publish, tag the intended commit and push that tag to GitHub.
+
+## License
+
+go-compose is licensed under the [MIT License](LICENSE).
+Third-party dependencies retain their own licenses.

@@ -256,6 +256,33 @@ back off from 100ms to 10s. The retry limit counts additional attempts.
 Both always-on policies last only while the foreground CLI runs.
 Ctrl-C cancels pending retries.
 
+## MySQL data volumes
+
+For the official MySQL server image from Docker Hub or its public ECR
+mirror, go-compose gives the standard server entrypoint 1 GiB of guest RAM.
+With a writable mount at `/var/lib/mysql`, it defaults to `user: "1000:mysql"`.
+go-linux presents mounted files as UID 1000 and ignores guest ownership
+changes. This lets MySQL initialize a private data directory without
+changing host permissions. An explicit `user` takes precedence. Custom
+builds and entrypoint overrides keep their original runtime settings.
+
+```yaml
+services:
+  mysql:
+    image: mysql:8.0.43
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set a local database password}
+    volumes:
+      - data:/var/lib/mysql
+      - ./my.cnf:/etc/mysql/conf.d/my.cnf:ro
+volumes:
+  data: {}
+```
+
+Create `my.cnf` before starting or omit the second mount. On first startup,
+wait for the server to listen on port 3306. The temporary server on port 0
+only initializes the database.
+
 ## PostgreSQL example
 
 Start [PostgreSQL 17](testdata/postgres/compose.yaml) with a persistent named volume.

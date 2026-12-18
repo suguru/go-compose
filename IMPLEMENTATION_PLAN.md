@@ -27,19 +27,21 @@ setting that changes behavior.
 | `config` | MVP | Validate locally and print a deterministic service plan without environment values. No registry access. |
 | `up` | MVP | All services, foreground only, one instance each, live service-prefixed stdout and stderr. |
 | `services.*.image` | MVP | Public OCI images by tag or digest. Use the upstream cache. Report missing arm64 variants by service. |
-| `command` | MVP | Omitted uses image defaults. A nonempty argument list replaces CMD and preserves ENTRYPOINT. |
-| `environment`, `working_dir` | MVP | Explicit string map over image defaults and absolute guest paths. No implicit host variables. |
+| `command`, `entrypoint`, `user` | Implemented | String and list commands, empty overrides, guest user and group by name or ID. |
+| `environment`, `working_dir` | MVP | String maps or lists with explicit pass-through, and absolute guest paths. |
 | `depends_on` | MVP | Short lists or condition mappings. Start dependencies first and stop them last. Started does not imply ready. |
 | Default network | MVP | One private network per invocation. Resolve peers by service name. No external guest egress. |
 | `ports` | MVP | Quoted `"8080:80"` or `"127.0.0.1:8080:80"`, fixed TCP ports only. Always bind loopback. |
 | `version`, `x-*` | MVP | Warn on obsolete top-level version. Treat extensions as metadata only. |
 | `healthcheck`, long `depends_on` | Implemented | Explicit checks, healthy and completed dependency conditions. |
 | Interpolation, `.env`, `env_file` | Implemented | Shell and project variables, ordered files, explicit service overrides. |
-| String commands, `entrypoint`, `user` | Later | Test shell quoting, empty overrides, and guest identity first. |
+| Project files | Implemented | Repeatable `-f`, per-file YAML anchors and merge keys, service field `!reset` and `!override`, top-level `name`. |
+| `pull_policy` | Implemented | `missing`, `if_not_present`, `always`, `never`, and `build` for local builds. |
+| Long-form `env_file` | Implemented | Path, optional files and raw values. |
 | `volumes` | MVP | Read-only and writable directory binds, project-local named volumes, short and long syntax. |
 | Custom networks, aliases, UDP, outbound access | Later | Require explicit routing and access rules. |
 | Profiles | Implemented | Repeatable `--profile` or `COMPOSE_PROFILES`. |
-| Overrides, selected services, `run` | Later | Add when single-file workflows prove insufficient. |
+| Selected services, `run` | Later | Select a subset of the stack or run a one-off command. |
 | `restart` | Implemented | Foreground retries with capped backoff. |
 | Stop overrides, resource limits | Later | Require enforceable runtime behavior and failure tests. |
 | `up -d`, `down`, `ps`, `exec`, historical logs | Out | Cross-command control would require a surviving process and state discovery. |

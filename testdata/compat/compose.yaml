@@ -1,0 +1,17 @@
+name: demo
+x-defaults: &defaults
+  image: busybox:1.37
+  pull_policy: missing
+  user: "1000:1001"
+  env_file:
+    - path: local.env
+      required: false
+
+services:
+  check:
+    <<: *defaults
+    entrypoint: /bin/sh -c
+    command: '"echo base"'
+    environment:
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+      MODE: base

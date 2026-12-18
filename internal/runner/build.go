@@ -20,7 +20,7 @@ func (p PullPolicy) Build(ctx context.Context, plan []compose.Service, view Obse
 		if s.Build == nil {
 			continue
 		}
-		image, err := p.buildImage(ctx, s, view, oci.Options{})
+		image, err := p.forService(s.PullPolicy).buildImage(ctx, s, view, oci.Options{})
 		if err != nil {
 			return err
 		}

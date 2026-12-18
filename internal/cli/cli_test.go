@@ -16,7 +16,7 @@ func TestCLI(t *testing.T) {
 		{[]string{"build", "-f", file, "--pull", "never"}, 0},
 		{[]string{"build", "-f", file, "--tui"}, 2},
 		{[]string{"-f", file, "config", "--tui"}, 2},
-		{[]string{"-f", file, "-f", file, "config"}, 2},
+		{[]string{"-f", file, "-f", file, "config"}, 0},
 		{[]string{"up", "-d"}, 2},
 		{[]string{"unknown"}, 2},
 		{[]string{"--help"}, 0},

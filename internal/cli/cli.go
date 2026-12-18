@@ -18,14 +18,9 @@ import (
 // Run executes the CLI and returns its process exit code.
 func Run(args []string) int {
 	flags := flag.NewFlagSet("go-compose", flag.ContinueOnError)
-	var file string
-	specified := false
-	flags.Func("f", "Compose file (default search: compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml)", func(v string) error {
-		if specified {
-			return errors.New("only one Compose file is supported")
-		}
-		specified = true
-		file = v
+	var files []string
+	flags.Func("f", "Compose file (repeatable, default search: compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml)", func(v string) error {
+		files = append(files, v)
 		return nil
 	})
 	var options compose.Options
@@ -53,7 +48,7 @@ func Run(args []string) int {
 	tui := flags.Bool("tui", true, "show live guest metrics and logs")
 	noTUI := flags.Bool("no-tui", false, "stream prefixed console logs without the dashboard")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE] [--env-file FILE] [--profile NAME] config | build [--pull POLICY] | up [--no-tui] [--pull POLICY]")
+		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE ...] [--env-file FILE] [--profile NAME] config | build [--pull POLICY] | up [--no-tui] [--pull POLICY]")
 		fmt.Fprintln(flags.Output(), "config validates the stack. build prepares local images. up starts the dashboard. Use up --no-tui for console logs.")
 		flags.PrintDefaults()
 	}
@@ -98,12 +93,20 @@ func Run(args []string) int {
 		flags.Usage()
 		return 2
 	}
-	data, err := readComposeFile(file, specified)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 2
+	specified := len(files) > 0
+	if !specified {
+		files = []string{""}
 	}
-	plan, warnings, err := options.Parse(data, filepath.Dir(file))
+	var documents [][]byte
+	for _, file := range files {
+		data, err := readComposeFile(file, specified)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		documents = append(documents, data)
+	}
+	plan, warnings, err := options.ParseFiles(documents, filepath.Dir(files[0]))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -111,7 +114,15 @@ func Run(args []string) int {
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
+	if pullSet {
+		for i := range plan {
+			plan[i].PullPolicy = string(policy)
+		}
+	}
 	if action == "config" {
+		if plan[0].Project != "" {
+			fmt.Println("name=" + plan[0].Project)
+		}
 		for _, s := range plan {
 			source := "image=" + s.Image
 			if s.Build != nil {
@@ -122,6 +133,12 @@ func Run(args []string) int {
 				if s.Image != "" {
 					source += " image=" + s.Image
 				}
+			}
+			if s.User != "" {
+				source += " user=" + s.User
+			}
+			if s.PullPolicy != "" {
+				source += " pull_policy=" + s.PullPolicy
 			}
 			fmt.Printf("%s  %s  depends_on=%v  ports=%v  volumes=%v profiles=%v restart=%s healthcheck=%t\n", s.Name, source, s.Depends, s.Ports, s.Volumes, s.Profiles, s.RestartPolicy(), s.Health != nil)
 		}

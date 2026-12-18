@@ -2,9 +2,7 @@
 package compose
 
 import (
-	"bytes"
 	"fmt"
-	"io"
 	"path"
 	"regexp"
 	"slices"
@@ -15,16 +13,19 @@ import (
 )
 
 type Service struct {
-	Build                 *Build
-	Profiles, EnvFiles    []string
-	Health                *Healthcheck
-	Conditions            map[string]string
-	Restart               string
-	MaxRetries            int
-	Name, Image, Dir      string
-	Command, Env, Depends []string
-	Ports                 []Port
-	Volumes               []Volume
+	Build                     *Build
+	Profiles                  []string
+	Entrypoint, Command       []string
+	EnvFiles                  []EnvFile
+	Project, User, PullPolicy string
+	Health                    *Healthcheck
+	Conditions                map[string]string
+	Restart                   string
+	MaxRetries                int
+	Name, Image, Dir          string
+	Env, UnsetEnv, Depends    []string
+	Ports                     []Port
+	Volumes                   []Volume
 }
 type Port struct{ Host, Guest int }
 
@@ -85,9 +86,21 @@ func (s *Service) field(k string, n *yaml.Node) error {
 			return fmt.Errorf("%s: expected absolute guest path", loc)
 		}
 	case "command":
-		s.Command, err = list(n, loc)
-		if err == nil && len(s.Command) == 0 {
-			return fmt.Errorf("%s: empty command unsupported", loc)
+		s.Command, err = command(n, loc)
+	case "entrypoint":
+		s.Entrypoint, err = command(n, loc)
+	case "user":
+		s.User, err = parseUser(n, loc)
+	case "pull_policy":
+		s.PullPolicy, err = value(n, loc)
+		if err == nil {
+			switch s.PullPolicy {
+			case "always", "never", "missing", "build":
+			case "if_not_present":
+				s.PullPolicy = "missing"
+			default:
+				return fmt.Errorf("%s: expected always, never, missing, if_not_present or build", loc)
+			}
 		}
 	case "depends_on":
 		return s.dependencies(n, loc)
@@ -103,17 +116,25 @@ func (s *Service) field(k string, n *yaml.Node) error {
 	case "healthcheck":
 		s.Health, err = parseHealth(n, loc)
 	case "env_file":
-		if n.Kind == yaml.ScalarNode {
-			var file string
-			file, err = value(n, loc)
-			s.EnvFiles = []string{file}
-		} else {
-			s.EnvFiles, err = list(n, loc)
-		}
+		s.EnvFiles, err = parseEnvFiles(n, loc)
 	case "environment":
+		if n.Kind == yaml.SequenceNode {
+			s.Env, err = list(n, loc)
+			for _, entry := range s.Env {
+				key, _, _ := strings.Cut(entry, "=")
+				if key == "" || strings.ContainsAny(key, " \t\r\n") {
+					return fmt.Errorf("%s: invalid variable name", loc)
+				}
+			}
+			return err
+		}
 		return mapping(n, loc, func(key string, item *yaml.Node) error {
 			if key == "" || strings.ContainsAny(key, "=\x00") {
 				return fmt.Errorf("%s: invalid variable name", loc)
+			}
+			if item.Tag == "!!null" {
+				s.Env = append(s.Env, key)
+				return nil
 			}
 			v, e := value(item, loc+"."+key)
 			if e == nil {
@@ -153,25 +174,28 @@ func ParseAt(data []byte, dir string) ([]Service, []string, error) {
 	return Options{}.Parse(data, dir)
 }
 func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
+	return o.ParseFiles([][]byte{data}, dir)
+}
+
+// ParseFiles applies Compose overrides in order, resolving paths against the first file’s directory.
+func (o Options) ParseFiles(files [][]byte, dir string) ([]Service, []string, error) {
 	vars, profiles, err := o.load(dir)
 	if err != nil {
 		return nil, nil, err
 	}
 	declared := map[string]bool{}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
-		return nil, nil, fmt.Errorf("compose file: %w", err)
-	}
-	if dec.Decode(new(yaml.Node)) != io.EOF {
-		return nil, nil, fmt.Errorf("expected one YAML document")
+	root, project, err := loadProject(files, vars)
+	if err != nil {
+		return nil, nil, err
 	}
 	var warnings []string
 	pending := map[string]Service{}
 	names := map[string]bool{}
 	ports := map[int]string{}
-	err = mapping(doc.Content[0], "project", func(k string, n *yaml.Node) error {
+	err = mapping(root, "project", func(k string, n *yaml.Node) error {
 		switch {
+		case k == "name":
+			return nil
 		case k == "version":
 			warnings = append(warnings, "version is obsolete and ignored")
 		case strings.HasPrefix(k, "x-"):
@@ -183,10 +207,16 @@ func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
 					return fmt.Errorf("services: invalid or conflicting name %q", name)
 				}
 				names[strings.ToLower(name)] = true
-				s := Service{Name: name, Restart: "no"}
+				s := Service{Name: name, Project: project, Restart: "no"}
+				expand := func(key string, item *yaml.Node) error {
+					if len(files) > 1 { // Already expanded before merging.
+						return nil
+					}
+					return vars.expand(item, "services."+name+"."+key)
+				}
 				if err := mapping(node, "services."+name, func(key string, item *yaml.Node) error {
 					if key == "profiles" {
-						if err := vars.expand(item, "services."+name+".profiles"); err != nil {
+						if err := expand(key, item); err != nil {
 							return err
 						}
 						return s.field(key, item)
@@ -202,7 +232,8 @@ func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
 					if key == "profiles" || strings.HasPrefix(key, "x-") {
 						return nil
 					}
-					if err := vars.expand(item, "services."+name+"."+key); err != nil {
+
+					if err := expand(key, item); err != nil {
 						return err
 					}
 					if key == "build" {
@@ -213,6 +244,9 @@ func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
 					return s.field(key, item)
 				}); err != nil {
 					return err
+				}
+				if s.PullPolicy == "build" && s.Build == nil {
+					return fmt.Errorf("services.%s.pull_policy: build requires a build context", name)
 				}
 				if s.Image == "" && s.Build == nil {
 					return fmt.Errorf("services.%s.image: specify image or build", name)
@@ -244,7 +278,7 @@ func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
 		return nil, nil, fmt.Errorf("services: at least one service required")
 	}
 	for _, s := range pending {
-		if err := resolveVolumes(s.Volumes, declared, dir, s.Name); err != nil {
+		if err := resolveVolumes(s.Volumes, declared, dir, s.Name, project); err != nil {
 			return nil, nil, err
 		}
 		for _, d := range s.Depends {

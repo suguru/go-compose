@@ -45,6 +45,46 @@ then `docker-compose.yml`. The first match wins.
 `config` validates the supported syntax offline and prints startup order,
 images, dependencies, ports, and mounts.
 
+## Combine Compose files
+
+Repeat `-f` in order from base to override. Relative build contexts, bind
+mounts, service environment files and the default `.env` all use the first
+file’s directory. Try the [base file](testdata/compat/compose.yaml) with
+its [override](testdata/compat/override.yaml).
+
+```sh
+./go-compose -f testdata/compat/compose.yaml -f testdata/compat/override.yaml up --no-tui
+```
+
+The service prints `demo override 1000:1001` and exits. The base uses a
+YAML anchor and `<<` to share defaults. Anchors are local to each file.
+The override replaces the command and changes one environment variable.
+
+- Mappings merge by key. Lists generally append. Commands, entrypoints
+  and health check commands replace previous values. Mounts with the same
+  guest target replace earlier mounts.
+- On service fields, use `ports: !reset []` to remove inherited ports or
+  `ports: !override ["9090:90"]` to replace the list.
+- The last top-level `name` sets the project name unless
+  `COMPOSE_PROJECT_NAME` overrides it. Use lowercase letters, digits,
+  hyphens and underscores, starting with a letter or digit. The name is
+  available as `${COMPOSE_PROJECT_NAME}` during service interpolation.
+  Named projects store volumes under `.go-compose/volumes-<name>/`.
+  Unnamed projects keep using `.go-compose/volumes/`.
+
+## Commands and guest users
+
+`command` and `entrypoint` accept argument lists or quoted command strings.
+Strings split into arguments without starting a shell. To use shell
+operators, explicitly run a guest shell, for example
+`command: ["/bin/sh", "-c", "echo $$HOME && id"]`.
+
+An omitted or null field inherits its image default. Setting `entrypoint`
+also drops the image’s default command. An empty string or `[]` clears
+the corresponding default. The result must include an executable.
+Set `user` to a guest name or numeric UID with an optional group or GID,
+such as `user: "1000:1001"`. Health checks run as that user too.
+
 ## Profiles and environment files
 
 Run the [lifecycle example](testdata/lifecycle/compose.yaml) from the repository root.
@@ -65,7 +105,13 @@ The client waits for the web server to become healthy, prints
   Use `$VAR`, `${VAR:-default}`, `${VAR:?required}`, or `$$` for a literal dollar.
   An unset variable without a default expands to an empty string.
 - Service `env_file` accepts a path or ordered list relative to the Compose file.
-  Later files override earlier ones. Explicit `environment` values win.
+  A list can mix strings and objects such as `{path: local.env, required: false}`
+  or `{path: values.env, format: raw}`. Files are required by default.
+  Raw values preserve quotes and dollar signs.
+- Later files override earlier ones. Explicit `environment` values win.
+  Use string mappings or lists such as `["MODE=dev", "TOKEN", "EMPTY="]`.
+  A bare name takes its value from the shell or project variables. If unset,
+  the variable is removed from the service environment.
   Project variables enter a guest only when referenced or explicitly passed.
 
 ## Health checks and restarts
@@ -158,6 +204,12 @@ For services without `build`, `up` normally reuses converted images from the sha
 registry requests entirely, including for mutable tags like `latest`.
 Both plain and TUI modes accept the same policies.
 
+Set `pull_policy` per service to `missing` (also `if_not_present`), `always`,
+or `never`. An explicit `--pull` overrides service policies. Services with
+`build` always build locally, and `never` blocks base-image pulls.
+`pull_policy: build` requires a build context. Time-based policies are
+unsupported.
+
 | Command | Behavior |
 | --- | --- |
 | `go-compose up --pull missing` | Default. Pull only references absent from the cache. |
@@ -224,8 +276,7 @@ to verify persistence and read-only enforcement in a temporary directory.
 
 - Use trusted public images with a Linux ARM64 variant. Guest CPU execution
   is emulated. Guest writes outside mounted directories disappear when the process exits.
-- Set `image` or `build`, list-form `command`, string-valued `environment` mappings,
-  and absolute `working_dir`.
+- Set `image` or `build` for each service. Use an absolute guest path for `working_dir`.
 - Short-form `depends_on` orders startup only. Services should retry until
   dependencies are ready. Peers connect by service name on the private network.
 - Quote TCP mappings like `"8080:80"`. Host listeners bind to 127.0.0.1 only.

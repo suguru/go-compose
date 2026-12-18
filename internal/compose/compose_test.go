@@ -34,7 +34,7 @@ func TestRejectUnsupported(t *testing.T) {
 		"a: {build: {secrets: []}}":                                      "services.a.build.secrets",
 		"a: {image: i, image: j}":                                        "duplicate",
 		"a: {image: i, environment: {KEY: true}}":                        "environment.KEY",
-		"a: {image: i, command: run}":                                    "command",
+		"a: {image: i, command: true}":                                   "command",
 		"a: {image: i, ports: ['0.0.0.0:80:80']}":                        "ports",
 		"a: {image: i, ports: ['80:80','80:81']}":                        "already assigned",
 		"a: {image: i, depends_on: [b]}":                                 "unknown service",

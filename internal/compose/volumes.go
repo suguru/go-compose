@@ -118,7 +118,7 @@ func parseVolume(item *yaml.Node, loc string) (Volume, error) {
 	return v, nil
 }
 
-func resolveVolumes(volumes []Volume, declared map[string]bool, dir, name string) error {
+func resolveVolumes(volumes []Volume, declared map[string]bool, dir, name, project string) error {
 	for i := range volumes {
 		v := &volumes[i]
 		switch {
@@ -126,7 +126,11 @@ func resolveVolumes(volumes []Volume, declared map[string]bool, dir, name string
 			if !declared[v.Source] {
 				return fmt.Errorf("services.%s.volumes[%d]: undeclared volume %q", name, i, v.Source)
 			}
-			v.HostPath = filepath.Join(dir, ".go-compose", "volumes", v.Source)
+			folder := "volumes"
+			if project != "" {
+				folder += "-" + project
+			}
+			v.HostPath = filepath.Join(dir, ".go-compose", folder, v.Source)
 		case filepath.IsAbs(v.Source):
 			v.HostPath = v.Source
 		default:

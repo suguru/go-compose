@@ -1,0 +1,6 @@
+services:
+  check:
+    environment:
+      - MODE=override
+    command: >-
+      'echo "$$PROJECT $$MODE $$(id -u):$$(id -g)"'

@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/oci"
@@ -40,34 +42,44 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		}
 	}
 	images := map[string]*oci.Image{}
-	references := map[string]*oci.Image{}
+	type reference struct {
+		image  string
+		policy PullPolicy
+	}
+	references := map[reference]*oci.Image{}
 	var network linux.Network
 	for _, s := range plan {
+		effective := policy.forService(s.PullPolicy)
+		key := reference{s.Image, effective}
 		if s.Build != nil {
-			image, err := policy.buildImage(ctx, s, view, oci.Options{})
+			image, err := effective.buildImage(ctx, s, view, oci.Options{})
 			if err != nil {
 				return err
 			}
 			defer image.Close()
 			images[s.Name] = image
-		} else if image := references[s.Image]; image != nil {
+		} else if image := references[key]; image != nil {
 			images[s.Name] = image
 		} else {
-			image, err := policy.resolve(ctx, s.Image, oci.Options{}, func(state string) { view.State(s.Name, state) })
+			image, err := effective.resolve(ctx, s.Image, oci.Options{}, func(state string) { view.State(s.Name, state) })
 			if err != nil {
 				return fmt.Errorf("%s: image %s: %w", s.Name, s.Image, err)
 			}
 			defer image.Close()
-			references[s.Image] = image
+			references[key] = image
 			images[s.Name] = image
 		}
 		view.State(s.Name, "prepared")
 	}
 	return supervise(ctx, plan, view, func(ctx context.Context, s compose.Service) (process, io.Closer, error) {
+		args := program(s, images[s.Name].Config())
+		if len(args) == 0 || args[0] == "" {
+			return nil, nil, fmt.Errorf("services.%s: no executable after command and entrypoint overrides", s.Name)
+		}
 		vm, err := linux.New(linux.Config{
-			Image:   images[s.Name],
+			Image:   serviceImage{images[s.Name], s.UnsetEnv},
 			Mounts:  mounts[s.Name],
-			Process: linux.ProcessConfig{Env: s.Env, WorkDir: s.Dir},
+			Process: linux.ProcessConfig{Env: s.Env, WorkDir: s.Dir, User: s.User},
 			Network: linux.NetworkConfig{Join: &network, Name: s.Name},
 		})
 		if err != nil {
@@ -79,7 +91,7 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 				return nil, vm, err
 			}
 		}
-		cmd := vm.Entrypoint(s.Command...)
+		cmd := vm.Command(args[0], args[1:]...)
 		cmd.Stdout = view.Output(s.Name, false)
 		cmd.Stderr = view.Output(s.Name, true)
 		if err = cmd.Start(ctx); err != nil {
@@ -112,4 +124,33 @@ func flush(outputs ...io.Writer) {
 			f.Flush()
 		}
 	}
+}
+
+// A non-null entrypoint replaces the image entrypoint and suppresses its CMD.
+func program(s compose.Service, image linux.ImageConfig) []string {
+	entry, cmd := image.Entrypoint, image.Cmd
+	if s.Entrypoint != nil {
+		entry, cmd = s.Entrypoint, nil
+	}
+	if s.Command != nil {
+		cmd = s.Command
+	}
+	return slices.Concat(entry, cmd)
+}
+
+// Keep environment removals local to this service, even for shared images.
+type serviceImage struct {
+	linux.OCIImage
+	unset []string
+}
+
+func (img serviceImage) Config() linux.ImageConfig {
+	cfg := img.OCIImage.Config()
+	if len(img.unset) > 0 {
+		cfg.Env = slices.DeleteFunc(slices.Clone(cfg.Env), func(entry string) bool {
+			key, _, _ := strings.Cut(entry, "=")
+			return slices.Contains(img.unset, key)
+		})
+	}
+	return cfg
 }

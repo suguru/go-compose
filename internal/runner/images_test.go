@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-linux/oci"
+	"github.com/suguru/go-compose/internal/compose"
 )
 
 func TestPullPolicies(t *testing.T) {
@@ -61,5 +62,39 @@ func TestPullPolicies(t *testing.T) {
 				t.Fatalf("got %d requests and state %q, want %d and %q", got, state, tc.calls, tc.state)
 			}
 		})
+	}
+	// A warm cache hit for one service must not bypass a second service's
+	// explicit refresh. The synthetic image has no program to start.
+	t.Run("shared reference with different policies", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("HOME", dir)
+		t.Setenv("XDG_CACHE_HOME", dir)
+		requests.Store(0)
+		err := PullMissing.Run(t.Context(), []compose.Service{
+			{Name: "first", Image: ref, PullPolicy: "missing"},
+			{Name: "second", Image: ref, PullPolicy: "always"},
+		}, silent{})
+		if err == nil || !strings.Contains(err.Error(), "no executable") || requests.Load() != 3 {
+			t.Fatalf("requests=%d, error=%v", requests.Load(), err)
+		}
+	})
+}
+
+func TestServicePullPolicies(t *testing.T) {
+	for _, tc := range []struct {
+		global  PullPolicy
+		service string
+		want    PullPolicy
+	}{
+		{PullMissing, "", PullMissing},
+		{PullMissing, "always", PullAlways},
+		{PullMissing, "never", PullNever},
+		{PullNever, "always", PullNever},
+		{PullAlways, "never", PullAlways},
+		{PullNever, "build", PullNever},
+	} {
+		if got := tc.global.forService(tc.service); got != tc.want {
+			t.Errorf("%s/%s = %s, want %s", tc.global, tc.service, got, tc.want)
+		}
 	}
 }

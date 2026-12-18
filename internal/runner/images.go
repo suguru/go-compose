@@ -20,6 +20,13 @@ func (p PullPolicy) Valid() bool {
 	return p == PullMissing || p == PullAlways || p == PullNever
 }
 
+func (p PullPolicy) forService(policy string) PullPolicy {
+	if p == PullMissing && PullPolicy(policy).Valid() {
+		return PullPolicy(policy)
+	}
+	return p
+}
+
 func (p PullPolicy) resolve(ctx context.Context, ref string, opts oci.Options, state func(string)) (*oci.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

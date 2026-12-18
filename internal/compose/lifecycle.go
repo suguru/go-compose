@@ -126,6 +126,9 @@ func (s *Service) dependencies(n *yaml.Node, loc string) error {
 	return mapping(n, loc, func(name string, item *yaml.Node) error {
 		s.Depends = append(s.Depends, name)
 		return mapping(item, loc+"."+name, func(k string, v *yaml.Node) error {
+			if k == "required" && v.Tag == "!!bool" && v.Value == "true" {
+				return nil
+			}
 			if k != "condition" {
 				return fmt.Errorf("%s.%s.%s: unsupported", loc, name, k)
 			}

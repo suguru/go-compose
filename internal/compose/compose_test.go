@@ -49,6 +49,39 @@ func TestRejectUnsupported(t *testing.T) {
 	}
 }
 
+func TestContainerName(t *testing.T) {
+	t.Setenv("DB_NAME", "dev-mysql")
+	t.Setenv("COMPOSE_PROFILES", "")
+	plan, _, err := Parse([]byte(`services:
+  mysql: {image: "mysql:8.4", container_name: "${DB_NAME}"}
+  app: {image: demo, container_name: app, depends_on: [mysql]}
+  spare: {image: demo, container_name: dev-mysql, profiles: [disabled]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 2 || plan[0].Name != "mysql" || plan[0].ContainerName != "dev-mysql" || plan[1].Depends[0] != "mysql" {
+		t.Fatal(plan)
+	}
+}
+
+func TestInvalidContainerName(t *testing.T) {
+	for _, input := range []string{
+		"mysql: {image: db, container_name: ''}",
+		"mysql: {image: db, container_name: true}",
+		"mysql: {image: db, container_name: bad/name}",
+		"mysql: {image: db, container_name: db.}",
+		"mysql: {image: db, container_name: " + strings.Repeat("a", 64) + "}",
+		"mysql: {image: db, container_name: APP}, app: {image: demo}",
+		"mysql: {image: db, container_name: shared}, app: {image: demo, container_name: SHARED}",
+	} {
+		_, _, err := Parse([]byte("services: {" + input + "}"))
+		if err == nil || !strings.Contains(err.Error(), ".container_name:") {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}
+
 func TestServiceShmSize(t *testing.T) {
 	t.Setenv("SHM_CAPACITY", "256m")
 	for input, want := range map[string]int64{

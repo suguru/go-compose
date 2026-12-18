@@ -151,6 +151,9 @@ func Run(args []string) int {
 					source += " image=" + s.Image
 				}
 			}
+			if s.ContainerName != "" {
+				source += " container_name=" + s.ContainerName
+			}
 			if s.User != "" {
 				source += " user=" + s.User
 			}

@@ -26,6 +26,7 @@ type Service struct {
 	Restart                   string
 	MaxRetries                int
 	Name, Image, Dir          string
+	ContainerName             string
 	Env, UnsetEnv, Depends    []string
 	Ports                     []Port
 	Volumes                   []Volume
@@ -35,6 +36,10 @@ type Port struct{ Host, Guest int }
 func (p Port) String() string { return fmt.Sprintf("%d:%d", p.Host, p.Guest) }
 
 var namePattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$")
+
+func validNetworkName(name string) bool {
+	return namePattern.MatchString(name) && !strings.HasSuffix(name, ".")
+}
 
 func mapping(n *yaml.Node, loc string, visit func(string, *yaml.Node) error) error {
 	if n.Kind != yaml.MappingNode {
@@ -82,6 +87,11 @@ func (s *Service) field(k string, n *yaml.Node) error {
 		s.Image, err = value(n, loc)
 		if err == nil && (s.Image == "" || strings.ContainsAny(s.Image, " \t\r\n")) {
 			return fmt.Errorf("%s: expected an image reference", loc)
+		}
+	case "container_name":
+		s.ContainerName, err = value(n, loc)
+		if err == nil && !validNetworkName(s.ContainerName) {
+			return fmt.Errorf("%s: expected 1-63 letters, digits, dots, underscores or hyphens, starting with a letter or digit and not ending in a dot", loc)
 		}
 	case "working_dir":
 		s.Dir, err = value(n, loc)
@@ -260,7 +270,7 @@ func (p *planBuilder) addService(name string, node *yaml.Node, src projectSource
 	if p.names[strings.ToLower(name)] {
 		return fmt.Errorf("services.%s: conflicting service name across Compose files", name)
 	}
-	if !namePattern.MatchString(name) || strings.HasSuffix(name, ".") {
+	if !validNetworkName(name) {
 		return fmt.Errorf("services: invalid or conflicting name %q", name)
 	}
 	p.names[strings.ToLower(name)] = true
@@ -337,7 +347,19 @@ func (p *planBuilder) plan(dir string) ([]Service, []string, error) {
 	if len(pending) == 0 {
 		return nil, nil, fmt.Errorf("services: at least one service required")
 	}
+	// Reserve active service names first so an explicit name cannot hide a peer's DNS alias.
+	owners := map[string]string{}
+	for name := range pending {
+		owners[strings.ToLower(name)] = name
+	}
 	for _, s := range pending {
+		if s.ContainerName != "" {
+			key := strings.ToLower(s.ContainerName)
+			if owner := owners[key]; owner != "" && owner != s.Name {
+				return nil, nil, fmt.Errorf("services.%s.container_name: %q conflicts with service %s", s.Name, s.ContainerName, owner)
+			}
+			owners[key] = s.Name
+		}
 		if err := resolveVolumes(s.Volumes, p.declared, dir, p.dirs[s.Name], s.Name, p.project); err != nil {
 			return nil, nil, err
 		}

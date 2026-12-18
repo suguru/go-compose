@@ -69,7 +69,8 @@ or starting guests. Each service needs `image` or `build`.
 | [`healthcheck`](#health-checks-and-restarts) | Partial | Explicit Compose checks, timing, retries and disabling. Image-defined checks do not run automatically. |
 | [`restart`](#health-checks-and-restarts) | Partial | `no`, `on-failure[:N]`, `always` and `unless-stopped` while the CLI runs. |
 | [`volumes`](#volumes) | Partial | File and directory binds, local named volumes and anonymous volumes in short or long syntax. |
-| Networking | Partial | One private network with service-name resolution. No custom networks, aliases or outbound internet access for running services. |
+| `container_name` | Supported | Sets the guest hostname. Peers can use either the service name or the container name. |
+| Networking | Partial | One private network with service-name resolution. No custom networks, user-defined network aliases or outbound internet access for running services. |
 | `ports` | Partial | Fixed TCP mappings such as `"8080:80"` or `"127.0.0.1:8080:80"`. Listeners bind to loopback only. |
 | `version`, `x-*` | Ignored | Obsolete `version` emits a warning. Top-level and service extensions can hold reusable YAML defaults. |
 | Detached mode and service selection | Unsupported | No `up -d`, `up SERVICE`, `down`, `ps`, `exec`, `run` or `logs` commands. |
@@ -168,6 +169,12 @@ also drops the image’s default command. An empty string or `[]` clears
 the corresponding default. The result must include an executable.
 Set `user` to a guest name or numeric UID with an optional group or GID,
 such as `user: "1000:1001"`. Health checks run as that user too.
+
+For example, `services: {mysql: {image: "mysql:8.4", container_name: dev-mysql}}`
+lets peers connect to either `mysql` or `dev-mysql`. Use the service key
+`mysql` in `depends_on`. Logs and dashboard rows also use the service key.
+Container names must be unique across active services, ignoring case.
+They follow the same 63-character limit as service names.
 
 ## Guest resource limits
 

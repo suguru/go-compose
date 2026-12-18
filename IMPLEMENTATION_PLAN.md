@@ -30,6 +30,7 @@ setting that changes behavior.
 | `command`, `entrypoint`, `user` | Implemented | String and list commands, empty overrides, guest user and group by name or ID. |
 | `environment`, `working_dir` | MVP | String maps or lists with explicit pass-through, and absolute guest paths. |
 | `depends_on` | MVP | Short lists or condition mappings. Start dependencies first and stop them last. Started does not imply ready. |
+| `container_name` | Implemented | Guest hostname and private network name. Keep the service name as an alias. |
 | Default network | MVP | One private network per invocation. Resolve peers by service name. No external guest egress. |
 | `ports` | MVP | Quoted `"8080:80"` or `"127.0.0.1:8080:80"`, fixed TCP ports only. Always bind loopback. |
 | `version`, `x-*` | MVP | Warn on obsolete top-level version. Treat extensions as metadata only. |

@@ -93,13 +93,20 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		if len(args) == 0 || args[0] == "" {
 			return nil, nil, fmt.Errorf("services.%s: no executable after command and entrypoint overrides", s.Name)
 		}
+		netConfig := linux.NetworkConfig{Join: &network, Name: s.Name}
+		if s.ContainerName != "" {
+			netConfig.Name = s.ContainerName
+			if !strings.EqualFold(s.Name, s.ContainerName) {
+				netConfig.Aliases = []string{s.Name}
+			}
+		}
 		processConfig, limits := guestConfig(s, args)
 		vm, err := linux.New(linux.Config{
 			Limits:  limits,
 			Image:   image,
 			Mounts:  mounts[s.Name],
 			Process: processConfig,
-			Network: linux.NetworkConfig{Join: &network, Name: s.Name},
+			Network: netConfig,
 		})
 		if err != nil {
 			return nil, nil, err

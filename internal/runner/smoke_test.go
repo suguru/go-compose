@@ -83,6 +83,43 @@ func TestSmoke(t *testing.T) {
 	l.Close()
 }
 
+func TestContainerNameSmoke(t *testing.T) {
+	if os.Getenv("GO_COMPOSE_SMOKE") != "1" {
+		t.Skip("set GO_COMPOSE_SMOKE=1 to pull BusyBox")
+	}
+	plan, _, err := compose.Parse([]byte(`services:
+  mysql:
+    image: busybox:1.37
+    container_name: dev-mysql
+    command: [sh, -ec, 'hostname > /tmp/index.html; exec httpd -f -p 80 -h /tmp']
+  client:
+    image: busybox:1.37
+    depends_on: [mysql]
+    command:
+      - sh
+      - -ec
+      - |
+        for host in mysql dev-mysql; do
+          until wget -qO- "http://$$host/" | grep -qx dev-mysql; do sleep 1; done
+        done
+        echo ready
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	o := smokeObserver{ready: make(chan struct{}, 1)}
+	if err := runner.PullMissing.Run(ctx, plan, o); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-o.ready:
+	default:
+		t.Fatal("client did not verify both network names")
+	}
+}
+
 func TestUlimitsSmoke(t *testing.T) {
 	if os.Getenv("GO_COMPOSE_SMOKE") != "1" {
 		t.Skip("set GO_COMPOSE_SMOKE=1 to pull BusyBox")

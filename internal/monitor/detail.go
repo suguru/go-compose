@@ -79,6 +79,7 @@ func (m *model) detailKey(key tea.KeyPressMsg) bool {
 	switch key.Keystroke() {
 	case "esc":
 		m.detail = false
+		r.inspecting = false
 	case "tab":
 		m.logsOnly = !m.logsOnly
 	case "end", "G":

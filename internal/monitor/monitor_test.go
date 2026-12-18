@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -256,5 +257,30 @@ func TestDashboardRetainsExitedService(t *testing.T) {
 			t.Fatal("missing reload")
 		}
 		d.State("app", "restarting")
+	}
+}
+
+func TestIdleSampling(t *testing.T) {
+	r := &row{}
+	d := &dashboard{rows: map[string]*row{"web": r}}
+	m := model{dashboard: d, plan: []compose.Service{{Name: "web"}}}
+	if r.sampleDue(0, 0, 4*time.Second) || !r.sampleDue(0, 0, 5*time.Second) {
+		t.Fatal("quiet guest should be sampled every five seconds")
+	}
+	for _, cpu := range []float64{-1, 1, 50} {
+		if !r.sampleDue(cpu, 0, time.Second) {
+			t.Fatalf("delayed sample for CPU %v", cpu)
+		}
+	}
+	fmt.Fprintln(d.Output("web", false), "new request")
+	if !r.sampleDue(0, 0, time.Second) {
+		t.Fatal("log did not wake sampling")
+	}
+	for _, key := range []rune{tea.KeySpace, tea.KeyEsc, tea.KeySpace, tea.KeySpace} {
+		next, _ := m.Update(tea.KeyPressMsg{Code: key})
+		m = next.(model)
+		if r.sampleDue(0, 1, time.Second) != m.detail {
+			t.Fatal("sampling did not follow detail view")
+		}
 	}
 }

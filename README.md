@@ -467,6 +467,9 @@ Press **Space** on a service to inspect its image, mounts, dependencies,
 health settings, uptime, and restart count. CPU and memory charts show up
 to 60 samples, scaled to each metric’s peak since the last restart. Load
 averages and task counts come from the guest’s `/proc/loadavg`.
+The dashboard samples metrics every second. When guest CPU is below 1%
+and no new logs arrive, it samples every five seconds to reduce host CPU use.
+Opening service details restores one-second sampling for that guest.
 
 The detail screen retains the latest 300 timestamped log lines per service
 across restarts in the current session. **Tab** toggles a larger log view.

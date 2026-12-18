@@ -26,6 +26,7 @@ type logHistory struct {
 }
 
 type row struct {
+	inspecting bool
 	portErrors map[compose.Port]string
 	logHistory
 	restarts        int
@@ -39,9 +40,10 @@ type row struct {
 func (r *row) preparing() bool { return r.state == "building" || r.state == "pulling" }
 
 type dashboard struct {
-	mu      sync.Mutex
-	rows    map[string]*row
-	reloads chan string
+	mu           sync.Mutex
+	rows         map[string]*row
+	reloads      chan string
+	lastActivity time.Time
 }
 
 func (d *dashboard) Reloads() <-chan string { return d.reloads }
@@ -117,6 +119,7 @@ func (d *dashboard) State(name, state string) {
 	r := d.rows[name]
 	r.state, r.exitCode = state, ""
 	r.changed = time.Now()
+	d.lastActivity = r.changed
 	if state == "starting" {
 		r.portErrors = nil
 	}
@@ -141,6 +144,7 @@ func (d *dashboard) Output(name string, stderr bool) io.Writer {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.rows[name].appendLog(stderr, line)
+		d.lastActivity = time.Now()
 	}}
 }
 
@@ -260,12 +264,18 @@ type model struct {
 	lastPreparation         string
 }
 
-func refresh() tea.Cmd {
-	return tea.Tick(300*time.Millisecond, func(time.Time) tea.Msg { return refreshMsg{} })
+func (d *dashboard) refresh() tea.Cmd {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	interval := time.Second
+	if time.Since(d.lastActivity) < time.Second {
+		interval = 300 * time.Millisecond
+	}
+	return tea.Tick(interval, func(time.Time) tea.Msg { return refreshMsg{} })
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(refresh(), func() tea.Msg { <-m.done; return stackDoneMsg{} })
+	return tea.Batch(m.dashboard.refresh(), func() tea.Msg { <-m.done; return stackDoneMsg{} })
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -278,6 +288,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dashboard.mu.Lock()
 			r := m.dashboard.rows[m.plan[m.selected].Name]
 			r.logEnd, r.column = 0, 0
+			r.inspecting = m.detail
 			m.dashboard.mu.Unlock()
 			m.logsOnly = false
 			return m, nil
@@ -322,7 +333,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.dashboard.mu.Unlock()
 		}
-		return m, refresh()
+		return m, m.dashboard.refresh()
 	case stackDoneMsg:
 		return m, tea.Quit
 	}

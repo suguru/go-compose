@@ -60,6 +60,13 @@ func memoryMiB(data []byte) (float64, float64) {
 	}
 	return float64(total-avail) / 1024, float64(total) / 1024
 }
+
+// Each /proc read wakes the guest. Check host-side activity every second
+// but let a quiet guest sleep for up to five seconds between samples.
+func (r *row) sampleDue(cpu float64, logs int, elapsed time.Duration) bool {
+	return r.inspecting || r.totalLogs != logs || cpu < 0 || cpu >= 1 || elapsed >= 5*time.Second
+}
+
 func (d *dashboard) Sample(ctx context.Context, name string, vm *linux.Machine) {
 	fs, err := vm.FS(ctx)
 	if err != nil {
@@ -69,6 +76,7 @@ func (d *dashboard) Sample(ctx context.Context, name string, vm *linux.Machine) 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var prev ticks
+	var logs int
 	for ctx.Err() == nil {
 		stat, _ := fs.ReadFile("proc/stat")
 		mem, _ := fs.ReadFile("proc/meminfo")
@@ -92,10 +100,19 @@ func (d *dashboard) Sample(ctx context.Context, name string, vm *linux.Machine) 
 		r.metrics.record(cpu, used, total, load)
 		d.mu.Unlock()
 		prev = t
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		for elapsed := time.Second; ; elapsed += time.Second {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			d.mu.Lock()
+			due := r.sampleDue(cpu, logs, elapsed)
+			logs = r.totalLogs
+			d.mu.Unlock()
+			if due {
+				break
+			}
 		}
 	}
 }

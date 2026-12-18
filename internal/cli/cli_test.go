@@ -12,6 +12,9 @@ func TestCLI(t *testing.T) {
 		want int
 	}{
 		{[]string{"config", "-f", file}, 0},
+		{[]string{"config", "-f", "../../testdata/build/compose.yaml"}, 0},
+		{[]string{"build", "-f", file, "--pull", "never"}, 0},
+		{[]string{"build", "-f", file, "--tui"}, 2},
 		{[]string{"-f", file, "config", "--tui"}, 2},
 		{[]string{"-f", file, "-f", file, "config"}, 2},
 		{[]string{"up", "-d"}, 2},

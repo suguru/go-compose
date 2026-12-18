@@ -53,8 +53,8 @@ func Run(args []string) int {
 	tui := flags.Bool("tui", true, "show live guest metrics and logs")
 	noTUI := flags.Bool("no-tui", false, "stream prefixed console logs without the dashboard")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE] [--env-file FILE] [--profile NAME] config | up [--no-tui] [--pull POLICY]")
-		fmt.Fprintln(flags.Output(), "config validates the stack. up starts the dashboard. Use up --no-tui for console logs.")
+		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE] [--env-file FILE] [--profile NAME] config | build [--pull POLICY] | up [--no-tui] [--pull POLICY]")
+		fmt.Fprintln(flags.Output(), "config validates the stack. build prepares local images. up starts the dashboard. Use up --no-tui for console logs.")
 		flags.PrintDefaults()
 	}
 	var action string
@@ -93,7 +93,8 @@ func Run(args []string) int {
 		fmt.Fprintln(os.Stderr, "use either --tui or --no-tui")
 		return 2
 	}
-	if action != "up" && (action != "config" || tuiSet || noTUISet || pullSet) {
+	validAction := action == "up" || action == "build" || action == "config"
+	if !validAction || (action != "up" && (tuiSet || noTUISet)) || (action == "config" && pullSet) {
 		flags.Usage()
 		return 2
 	}
@@ -112,13 +113,25 @@ func Run(args []string) int {
 	}
 	if action == "config" {
 		for _, s := range plan {
-			fmt.Printf("%s  image=%s  depends_on=%v  ports=%v  volumes=%v profiles=%v restart=%s healthcheck=%t\n", s.Name, s.Image, s.Depends, s.Ports, s.Volumes, s.Profiles, s.RestartPolicy(), s.Health != nil)
+			source := "image=" + s.Image
+			if s.Build != nil {
+				source = "build=" + s.Build.Context
+				if s.Build.Target != "" {
+					source += " target=" + s.Build.Target
+				}
+				if s.Image != "" {
+					source += " image=" + s.Image
+				}
+			}
+			fmt.Printf("%s  %s  depends_on=%v  ports=%v  volumes=%v profiles=%v restart=%s healthcheck=%t\n", s.Name, source, s.Depends, s.Ports, s.Volumes, s.Profiles, s.RestartPolicy(), s.Health != nil)
 		}
 		return 0
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if *tui && !*noTUI {
+	if action == "build" {
+		err = policy.Build(ctx, plan, monitor.Plain{})
+	} else if *tui && !*noTUI {
 		err = monitor.Live(ctx, plan, policy.Run)
 	} else {
 		fmt.Fprintln(os.Stderr, "Loopback ports only. Unhandled exits stop the stack. Ctrl-C to stop.")

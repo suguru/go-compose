@@ -7,7 +7,12 @@ go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end
     [[ -n "$module" ]] || continue
     dest=".release-notices/$module"
     mkdir -p "$dest"
-    cp -f "$dir"/LICENSE* "$dest/"
+    if [[ "$module" == github.com/suguru/go-linux-buildkit && "$dir" == *@v0.1.0 ]] && ! compgen -G "$dir/LICENSE*" >/dev/null; then
+      printf '%s\n' 'https://github.com/suguru/go-linux-buildkit/tree/v0.1.0' \
+        'The v0.1.0 module includes no LICENSE file.' > "$dest/SOURCE"
+    else
+      cp -f "$dir"/LICENSE* "$dest/"
+    fi
     if [[ -f "$dir/NOTICE" ]]; then
       cp -f "$dir/NOTICE" "$dest/"
     fi

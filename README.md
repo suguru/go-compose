@@ -108,9 +108,52 @@ the same command to reuse `testdata/postgres/.go-compose/volumes/pgdata/`.
 The fixture sets the guest `postgres` UID to 1000 to match go-linux mount
 ownership. This change applies only inside the guest.
 
+## Build a local service
+
+Use `build: ./app` for a directory containing a `Dockerfile`. Paths are
+relative to the Compose file. The mapping form also accepts a named target
+and explicit arguments as a string map or a list of `NAME=value` strings.
+
+```yaml
+services:
+  hello:
+    build:
+      context: .
+      target: app
+      args:
+        GREETING: Hello from go-compose
+```
+
+To run [this example](testdata/build/compose.yaml) offline, compile its
+guest executable from the repository root and copy the build inputs into
+a temporary directory.
+
+```sh
+work=$(mktemp -d)
+cp testdata/build/compose.yaml testdata/build/Dockerfile "$work"
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$work/hello" ./testdata/build
+go run . -f "$work/compose.yaml" build --pull never
+go run . -f "$work/compose.yaml" up --no-tui --pull never
+```
+
+The service prints `Hello from go-compose` and exits. The standalone
+`build` step is optional. It builds enabled local services and caches the
+converted images by digest without starting the stack. Each `up` evaluates
+the Dockerfiles again before starting any services. If a service specifies
+both `build` and `image`, it runs its own build. The image name is neither
+pulled nor registered as a tag for other services.
+
+Use trusted contexts only. [go-linux-buildkit](https://github.com/suguru/go-linux-buildkit)
+reads the context root's `Dockerfile` and builds for Linux ARM64. Custom
+Dockerfile paths, remote contexts, remote ADD sources and networking in
+RUN instructions are disabled. Both `--pull missing` and `--pull always`
+allow anonymous pulls for Dockerfile bases. The builder cannot use the
+runtime image cache for bases. Use `--pull never` with `FROM scratch` or
+stages derived from scratch for offline builds.
+
 ## Image cache
 
-By default, `up` reuses converted images from the shared go-linux cache
+For services without `build`, `up` normally reuses converted images from the shared go-linux cache
 (`go-linux/images` under the OS user cache directory). A cache hit skips
 registry requests entirely, including for mutable tags like `latest`.
 Both plain and TUI modes accept the same policies.
@@ -181,7 +224,7 @@ to verify persistence and read-only enforcement in a temporary directory.
 
 - Use trusted public images with a Linux ARM64 variant. Guest CPU execution
   is emulated. Guest writes outside mounted directories disappear when the process exits.
-- Set `image`, list-form `command`, string-valued `environment` mappings,
+- Set `image` or `build`, list-form `command`, string-valued `environment` mappings,
   and absolute `working_dir`.
 - Short-form `depends_on` orders startup only. Services should retry until
   dependencies are ready. Peers connect by service name on the private network.
@@ -189,7 +232,7 @@ to verify persistence and read-only enforcement in a temporary directory.
   Guest outbound internet access is disabled.
 - An exit without a pending retry stops the stack, except successful jobs
   required by completion conditions. Shutdown stops dependents first.
-  Detached mode and builds are unsupported.
+  Detached mode is unsupported.
 
 See the [feature matrix](IMPLEMENTATION_PLAN.md) for future scope.
 Run `go test ./...` and `go vet ./...` for local checks.

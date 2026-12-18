@@ -3,7 +3,6 @@ package runner
 
 import (
 	"context"
-
 	"fmt"
 	"io"
 
@@ -41,21 +40,32 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		}
 	}
 	images := map[string]*oci.Image{}
+	references := map[string]*oci.Image{}
 	var network linux.Network
 	for _, s := range plan {
-		if images[s.Image] == nil {
+		if s.Build != nil {
+			image, err := policy.buildImage(ctx, s, view, oci.Options{})
+			if err != nil {
+				return err
+			}
+			defer image.Close()
+			images[s.Name] = image
+		} else if image := references[s.Image]; image != nil {
+			images[s.Name] = image
+		} else {
 			image, err := policy.resolve(ctx, s.Image, oci.Options{}, func(state string) { view.State(s.Name, state) })
 			if err != nil {
 				return fmt.Errorf("%s: image %s: %w", s.Name, s.Image, err)
 			}
 			defer image.Close()
-			images[s.Image] = image
+			references[s.Image] = image
+			images[s.Name] = image
 		}
 		view.State(s.Name, "prepared")
 	}
 	return supervise(ctx, plan, view, func(ctx context.Context, s compose.Service) (process, io.Closer, error) {
 		vm, err := linux.New(linux.Config{
-			Image:   images[s.Image],
+			Image:   images[s.Name],
 			Mounts:  mounts[s.Name],
 			Process: linux.ProcessConfig{Env: s.Env, WorkDir: s.Dir},
 			Network: linux.NetworkConfig{Join: &network, Name: s.Name},
@@ -92,11 +102,14 @@ func (p *loggedProcess) Probe(ctx context.Context, args []string) error {
 }
 
 func (p *loggedProcess) Wait() error {
-	err := p.Cmd.Wait()
-	for _, out := range []io.Writer{p.Stdout, p.Stderr} {
+	defer flush(p.Stdout, p.Stderr)
+	return p.Cmd.Wait()
+}
+
+func flush(outputs ...io.Writer) {
+	for _, out := range outputs {
 		if f, ok := out.(interface{ Flush() }); ok {
 			f.Flush()
 		}
 	}
-	return err
 }

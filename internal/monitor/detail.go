@@ -131,7 +131,11 @@ func (m model) drawDetail(line func(string, string)) {
 			info--
 		}
 	}
-	add("1", "Image  "+s.Image)
+	if s.Build != nil {
+		add("1", "Build  "+s.Build.Context)
+	} else {
+		add("1", "Image  "+s.Image)
+	}
 	stats := r.metrics
 	width := max(0, m.width-36)
 	chart := func(label, current string, values []float64, peak float64, unit string) {

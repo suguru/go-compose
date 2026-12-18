@@ -1,0 +1,7 @@
+services:
+  hello:
+    build:
+      context: .
+      target: app
+      args:
+        GREETING: Hello from go-compose

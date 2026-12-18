@@ -15,6 +15,7 @@ import (
 )
 
 type Service struct {
+	Build                 *Build
 	Profiles, EnvFiles    []string
 	Health                *Healthcheck
 	Conditions            map[string]string
@@ -75,6 +76,9 @@ func (s *Service) field(k string, n *yaml.Node) error {
 	switch k {
 	case "image":
 		s.Image, err = value(n, loc)
+		if err == nil && (s.Image == "" || strings.ContainsAny(s.Image, " \t\r\n")) {
+			return fmt.Errorf("%s: expected an image reference", loc)
+		}
 	case "working_dir":
 		s.Dir, err = value(n, loc)
 		if err == nil && !path.IsAbs(s.Dir) {
@@ -201,12 +205,17 @@ func (o Options) Parse(data []byte, dir string) ([]Service, []string, error) {
 					if err := vars.expand(item, "services."+name+"."+key); err != nil {
 						return err
 					}
+					if key == "build" {
+						b, err := parseBuild(item, dir, "services."+name+".build")
+						s.Build = b
+						return err
+					}
 					return s.field(key, item)
 				}); err != nil {
 					return err
 				}
-				if s.Image == "" || strings.ContainsAny(s.Image, " \t\r\n") {
-					return fmt.Errorf("services.%s.image: expected an image reference", name)
+				if s.Image == "" && s.Build == nil {
+					return fmt.Errorf("services.%s.image: specify image or build", name)
 				}
 				for _, p := range s.Ports {
 					if owner := ports[p.Host]; owner != "" {

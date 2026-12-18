@@ -31,7 +31,7 @@ services:
 
 func TestRejectUnsupported(t *testing.T) {
 	for input, want := range map[string]string{
-		"a: {build: .}":                                                  "services.a.build",
+		"a: {build: {secrets: []}}":                                      "services.a.build.secrets",
 		"a: {image: i, image: j}":                                        "duplicate",
 		"a: {image: i, environment: {KEY: true}}":                        "environment.KEY",
 		"a: {image: i, command: run}":                                    "command",

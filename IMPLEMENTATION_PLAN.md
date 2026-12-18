@@ -43,7 +43,8 @@ setting that changes behavior.
 | `restart` | Implemented | Foreground retries with capped backoff. |
 | Stop overrides, resource limits | Later | Require enforceable runtime behavior and failure tests. |
 | `up -d`, `down`, `ps`, `exec`, historical logs | Out | Cross-command control would require a surviving process and state discovery. |
-| `build`, Dockerfiles, private registry login | Out | Use prebuilt public images. |
+| `build` | Implemented | Local Dockerfile contexts, targets and explicit arguments via go-linux-buildkit. |
+| Private registry login | Out | Use public images or scratch. |
 | `deploy`, scaling, privileged mode, devices, host networking, secrets, configs | Out | Outside the local disposable-stack scope. |
 
 See the [Compose service reference](https://docs.docker.com/reference/compose-file/services/)
@@ -67,9 +68,9 @@ Resolve any runtime gaps before building the CLI.
 
 In `internal/compose`, inspect YAML keys and value shapes before normalization.
 Use [compose-go](https://github.com/compose-spec/compose-go) for schema
-validation where practical. Use Compose helpers for dotenv loading and interpolation. Reject duplicate keys, unsupported fields, missing images,
+validation where practical. Use Compose helpers for dotenv loading and interpolation. Reject duplicate keys, unsupported fields, services missing both image and build,
 unknown dependencies, cycles, and duplicate host ports. Return actionable
-errors such as `services.web.build: unsupported; specify image instead`.
+errors such as `services.web.build.secrets: unsupported`.
 
 Implement `config` in `cmd/go-compose`. Share its validated plan with `up`.
 Use a stable topological sort with alphabetical tie-breaking. Table-test

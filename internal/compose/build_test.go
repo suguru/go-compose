@@ -1,0 +1,40 @@
+package compose
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseBuild(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BUILD_INPUT", "src")
+	for _, tc := range []struct{ fields, context, target, arg string }{
+		{"build: ./app", "app", "", ""},
+		{"image: demo, build: {context: '${BUILD_INPUT}', dockerfile: Dockerfile, target: app, args: {KEY: '${BUILD_INPUT}'}}", "src", "app", "src"},
+		{"build: {args: ['KEY=a=b']}", ".", "", "a=b"},
+	} {
+		plan, _, err := ParseAt([]byte("services: {api: {"+tc.fields+"}}"), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := plan[0].Build
+		if b == nil || b.Context != filepath.Join(dir, tc.context) || b.Target != tc.target || b.Args["KEY"] != tc.arg {
+			t.Errorf("%s: %+v", tc.fields, b)
+		}
+	}
+}
+
+func TestRejectInvalidBuild(t *testing.T) {
+	for input, field := range map[string]string{
+		"''": "context", "https://example.com/repo": "context",
+		"{context: []}": "context", "{dockerfile: other}": "dockerfile",
+		"{target: true}": "target", "{args: [KEY]}": "args",
+		"{args: [K=a,K=b]}": "args", "{args: {K: null}}": "args.K",
+	} {
+		_, _, err := Parse([]byte("services: {api: {build: " + input + "}}"))
+		if err == nil || !strings.Contains(err.Error(), "services.api.build."+field) {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}

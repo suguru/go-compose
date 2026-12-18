@@ -91,3 +91,26 @@ func TestMetricHistory(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestPortBindError(t *testing.T) {
+	ports := []compose.Port{{Host: 8080, Guest: 80}, {Host: 59090, Guest: 90}}
+	d := &dashboard{rows: map[string]*row{"web": {}}}
+	m := model{dashboard: d, plan: []compose.Service{{Name: "web", Ports: ports}}, width: 80, height: 24}
+	d.State("web", "starting")
+	d.PortError("web", ports[1], fmt.Errorf("bind: address already in use"))
+	d.State("web", "running")
+	if f := ansi.Strip(m.frame()); !strings.Contains(f, "bind error 59090") || !strings.Contains(f, "running") {
+		t.Fatal(f)
+	}
+	m.width = 120
+	m.detail = true
+	if f := ansi.Strip(m.frame()); !strings.Contains(f, "bind error 59090:90 (bind: address already in use)") || !strings.Contains(f, "8080:80") {
+		t.Fatal(f)
+	}
+	d.State("web", "restarting")
+	d.State("web", "starting")
+	d.State("web", "running")
+	if f := ansi.Strip(m.frame()); strings.Contains(f, "bind error") || !strings.Contains(f, "[8080:80 59090:90]") {
+		t.Fatal(f)
+	}
+}

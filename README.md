@@ -458,6 +458,11 @@ more when the terminal is short. Once a service’s image is ready, the
 dashboard clears its pull and build logs and follows application output.
 `up --no-tui` still streams all output.
 
+If a host port cannot be bound, the service and its other ports keep running.
+The **PORTS** column marks the failed mapping with `bind error`. Press
+**Space** for the reason, or check stderr with `--no-tui`. After freeing the
+port, press **r** to restart that service and retry its bindings.
+
 Press **Space** on a service to inspect its image, mounts, dependencies,
 health settings, uptime, and restart count. CPU and memory charts show up
 to 60 samples, scaled to each metric’s peak since the last restart. Load

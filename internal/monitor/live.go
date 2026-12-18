@@ -26,6 +26,7 @@ type logHistory struct {
 }
 
 type row struct {
+	portErrors map[compose.Port]string
 	logHistory
 	restarts        int
 	changed         time.Time
@@ -75,12 +76,50 @@ func (d *dashboard) ProcessExited(name string, err error) {
 	}
 }
 
+func (d *dashboard) PortError(name string, port compose.Port, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := d.rows[name]
+	if r.portErrors == nil {
+		r.portErrors = make(map[compose.Port]string)
+	}
+	r.portErrors[port] = cleanText(err.Error())
+}
+
+func (r *row) portText(ports []compose.Port, detail bool) string {
+	if len(ports) == 0 {
+		return ""
+	}
+	if len(r.portErrors) == 0 {
+		return fmt.Sprint(ports)
+	}
+	// Put failures first so they remain visible in narrow terminals.
+	var failed, available []string
+	for _, p := range ports {
+		if reason, ok := r.portErrors[p]; ok {
+			label := "bind error " + p.String()
+			if detail {
+				label += " (" + reason + ")"
+			} else {
+				label = "\033[1;31m" + label + "\033[0m"
+			}
+			failed = append(failed, label)
+		} else {
+			available = append(available, p.String())
+		}
+	}
+	return strings.Join(append(failed, available...), "  ")
+}
+
 func (d *dashboard) State(name, state string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.rows[name]
 	r.state, r.exitCode = state, ""
 	r.changed = time.Now()
+	if state == "starting" {
+		r.portErrors = nil
+	}
 	// Preparation succeeded. Start fresh before the process can emit output.
 	if state == "prepared" {
 		r.logHistory = logHistory{}
@@ -149,7 +188,7 @@ func (m model) frame() string {
 		line("1;36", fmt.Sprintf(" GO-COMPOSE %d/%d running  Space details  j/k select  Enter logs  r reload  q stop", running, len(m.plan)))
 	}
 	line("2", " Loopback only  ·  Exited services stay visible  ·  Guest metrics")
-	line("1", "    SERVICE          STATE         CPU        MEMORY    UPTIME   PORTS")
+	line("1", "    SERVICE          STATE         CPU        MEMORY    UPTIME  PORTS")
 	// Fit the selected service and its tail first, then include earlier
 	// services while their complete rows and logs still fit.
 	first := m.selected
@@ -184,10 +223,7 @@ func (m model) frame() string {
 		case "unhealthy", "failed":
 			color = "31"
 		}
-		ports := ""
-		if len(s.Ports) > 0 {
-			ports = fmt.Sprint(s.Ports)
-		}
+		ports := r.portText(s.Ports, false)
 		cursor, fold := " ", "▾"
 		if i == m.selected {
 			cursor = ">"
@@ -196,7 +232,7 @@ func (m model) frame() string {
 		if m.collapsed[s.Name] {
 			fold = "▸"
 		}
-		line(color, fmt.Sprintf("%s %s %-16.16s %-10s %6s %13s %9s   %s", cursor, fold, s.Name, r.state+r.exitCode, r.cpu, r.mem, age, ports))
+		line(color, fmt.Sprintf("%s %s %-16.16s %-10s %6s %13s %9s  %s", cursor, fold, s.Name, r.state+r.exitCode, r.cpu, r.mem, age, ports))
 		if m.collapsed[s.Name] {
 			continue
 		}

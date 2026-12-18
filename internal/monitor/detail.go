@@ -169,7 +169,7 @@ func (m model) drawDetail(line func(string, string)) {
 		add("0", fmt.Sprintf("Probe  every %s   timeout %s   retries %d   grace %s", h.Interval, h.Timeout, h.Retries, h.StartPeriod))
 	}
 	if len(s.Ports) > 0 {
-		add("0", fmt.Sprintf("TCP  127.0.0.1  %v", s.Ports))
+		add("0", "TCP  127.0.0.1  "+r.portText(s.Ports, true))
 	}
 	if len(s.Depends) > 0 {
 		add("0", "Depends on  "+strings.Join(s.Depends, ", "))

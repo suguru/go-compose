@@ -3,8 +3,10 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"slices"
 	"strings"
@@ -19,6 +21,10 @@ type Observer interface {
 	State(name, state string)
 	Output(name string, stderr bool) io.Writer
 }
+type portObserver interface {
+	PortError(name string, port compose.Port, err error)
+}
+
 type Sampler interface {
 	Sample(ctx context.Context, name string, vm *linux.Machine)
 }
@@ -134,7 +140,14 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		for _, p := range s.Ports {
 			_, err = vm.Publish("tcp", fmt.Sprintf("127.0.0.1:%d", p.Host), fmt.Sprintf("127.0.0.1:%d", p.Guest))
 			if err != nil {
-				return nil, vm, err
+				var op *net.OpError
+				if !errors.As(err, &op) || op.Op != "listen" {
+					return nil, vm, err
+				}
+				if observer, ok := view.(portObserver); ok {
+					observer.PortError(s.Name, p, op.Err)
+				}
+				fmt.Fprintf(view.Output(s.Name, true), "port %s bind error: %v\n", p, op.Err)
 			}
 		}
 		args = withUlimits(s.Ulimits, args)

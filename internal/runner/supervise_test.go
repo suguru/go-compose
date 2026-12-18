@@ -39,7 +39,7 @@ func TestRestartLimit(t *testing.T) {
 	defer cancel()
 	err := supervise(ctx, []compose.Service{{Name: "worker", Restart: "on-failure", MaxRetries: 2}}, silent{}, func(context.Context, compose.Service) (process, io.Closer, error) {
 		if starts != closed {
-			t.Fatal("old machine still open")
+			return nil, nil, errors.New("old machine still open")
 		}
 		starts++
 		return stub(true, fail), closer(func() error { closed++; return nil }), nil
@@ -102,6 +102,12 @@ type reloadObserver struct {
 	requests chan string
 }
 
+func (o reloadObserver) State(name, state string) {
+	if name == "client" && state == "running" {
+		o.requests <- "web"
+	}
+}
+
 func (o reloadObserver) Reloads() <-chan string { return o.requests }
 
 func TestReloadRestartsOnlySelectedService(t *testing.T) {
@@ -117,12 +123,9 @@ func TestReloadRestartsOnlySelectedService(t *testing.T) {
 		starts = append(starts, s.Name)
 		p := stub(false, nil)
 		p.probe = func(context.Context) error { return nil }
-		if s.Name == "client" {
-			o.requests <- "web"
-		}
 		if len(starts) == 3 {
 			if !slices.Equal(closed, []string{"web"}) {
-				t.Fatal(closed)
+				return nil, nil, errors.New("web still open on reload")
 			}
 			p.probe = func(context.Context) error { cancel(); return nil }
 		}
@@ -130,5 +133,59 @@ func TestReloadRestartsOnlySelectedService(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || !slices.Equal(starts, []string{"web", "client", "web"}) || !slices.Equal(closed, []string{"web", "client", "web"}) {
 		t.Fatal(err, starts, closed)
+	}
+}
+
+// The slow root cannot finish until the fast branch's dependent starts.
+// A serial launcher or a barrier between entire levels would deadlock.
+func TestParallelStartupFollowsEachDependency(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	plan := []compose.Service{
+		{Name: "slow"},
+		{Name: "fast"},
+		{Name: "worker", Depends: []string{"fast"}},
+		{Name: "api", Depends: []string{"slow", "worker"}},
+	}
+	slowStarting := make(chan struct{})
+	fastReady := make(chan struct{})
+	workerStarting := make(chan struct{})
+	slowReady := make(chan struct{})
+	var closed []string
+	err := supervise(ctx, plan, silent{}, func(ctx context.Context, s compose.Service) (process, io.Closer, error) {
+		switch s.Name {
+		case "slow":
+			close(slowStarting)
+			select {
+			case <-workerStarting:
+				close(slowReady)
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		case "fast":
+			select {
+			case <-slowStarting:
+				close(fastReady)
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		case "worker":
+			select {
+			case <-fastReady:
+			default:
+				return nil, nil, errors.New("worker started before fast")
+			}
+			close(workerStarting)
+		case "api":
+			select {
+			case <-slowReady:
+			default:
+				return nil, nil, errors.New("api started before slow")
+			}
+		}
+		return stub(s.Name == "api", nil), closer(func() error { closed = append(closed, s.Name); return nil }), nil
+	})
+	if err != nil || !slices.Equal(closed, []string{"api", "worker", "fast", "slow"}) {
+		t.Fatalf("closed %v, err %v", closed, err)
 	}
 }

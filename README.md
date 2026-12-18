@@ -42,13 +42,13 @@ or `./go-compose up --no-tui` for prefixed console logs in scripts and CI.
 Without `-f`, all modes
 look for `compose.yaml` in the current directory, then `compose.yml`, `docker-compose.yaml`,
 then `docker-compose.yml`. The first match wins.
-`config` validates the supported syntax offline and prints startup order,
+`config` validates the supported syntax offline and prints a valid dependency order,
 images, dependencies, ports, and mounts.
 
 ## Compose support matrix
 
 Run `go-compose -f compose.yaml config` to check your file offline. It validates
-the active services and prints their startup order without building images
+the active services and prints a valid dependency order without building images
 or starting guests. Each service needs `image` or `build`.
 
 | Feature | Support | Behavior and limits |
@@ -236,6 +236,13 @@ Use `healthcheck.test` with a shell string, `[CMD, ...]`, or
 `start_interval`. Use `disable: true` or `[NONE]` to disable a check.
 Only explicit Compose checks run. The dashboard shows checking, healthy,
 and unhealthy states. A failed check alone does not trigger a restart.
+
+After preparing all images, `up` starts independent services in parallel.
+Each service starts as soon as its own dependencies satisfy their conditions.
+For example, if `api` depends only on `db`, it can start while an unrelated
+`worker` is still booting. Short-form `depends_on` waits for the dependency's
+process to start. Use `service_healthy` to wait for its health check.
+Shutdown follows reverse dependency order.
 
 Long-form `depends_on` supports `service_started`, `service_healthy` and
 `service_completed_successfully`. A required unhealthy dependency fails

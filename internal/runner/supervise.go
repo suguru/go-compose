@@ -23,6 +23,40 @@ type event struct {
 	err     error
 }
 
+type startResult struct {
+	name    string
+	ctx     context.Context
+	attempt *attempt
+	err     error
+}
+
+// Hand every start back to the supervisor, even after cancellation. It owns
+// shutdown order and must collect late guests before releasing their mounts.
+func startService(ctx context.Context, s compose.Service, start startFunc, starts chan<- startResult, events chan<- event) {
+	if err := ctx.Err(); err != nil {
+		starts <- startResult{name: s.Name, err: err}
+		return
+	}
+	child, stop := context.WithCancel(ctx)
+	cmd, vm, err := start(child, s)
+	if err != nil {
+		stop()
+		if vm != nil {
+			vm.Close()
+		}
+		starts <- startResult{name: s.Name, err: err}
+		return
+	}
+	a := &attempt{cmd, vm, stop, make(chan struct{})}
+	starts <- startResult{name: s.Name, ctx: child, attempt: a}
+	err = cmd.Wait()
+	close(a.done)
+	select {
+	case events <- event{s.Name, a, "exited", err}:
+	case <-child.Done():
+	}
+}
+
 type serviceState struct {
 	current *attempt
 	retries int
@@ -86,6 +120,8 @@ func ready(s compose.Service, states map[string]*serviceState) (bool, error) {
 func supervise(parent context.Context, plan []compose.Service, view Observer, start startFunc) (result error) {
 	ctx, cancel := context.WithCancel(parent)
 	events := make(chan event)
+	starts := make(chan startResult)
+	pending := 0
 	var reloads <-chan string
 	if controls, ok := view.(interface{ Reloads() <-chan string }); ok {
 		reloads = controls.Reloads()
@@ -103,6 +139,11 @@ func supervise(parent context.Context, plan []compose.Service, view Observer, st
 	}
 	defer func() {
 		cancel()
+		for pending > 0 {
+			r := <-starts
+			pending--
+			states[r.name].current = r.attempt
+		}
 		for i := len(plan) - 1; i >= 0; i-- {
 			name := plan[i].Name
 			if a := states[name].current; a != nil {
@@ -135,48 +176,44 @@ func supervise(parent context.Context, plan []compose.Service, view Observer, st
 			if !ok {
 				continue
 			}
-			view.State(s.Name, "starting")
-			child, stop := context.WithCancel(ctx)
-			cmd, vm, err := start(child, s)
-			if err != nil {
-				stop()
-				if vm != nil {
-					vm.Close()
-				}
-				return fmt.Errorf("%s: %w", s.Name, err)
-			}
-			a := &attempt{cmd, vm, stop, make(chan struct{})}
-			st.started = true
-			st.current = a
-			st.status = "running"
-			view.State(s.Name, "running")
-			go func() {
-				err := cmd.Wait()
-				close(a.done)
-				select {
-				case events <- event{s.Name, a, "exited", err}:
-				case <-ctx.Done():
-				}
-			}()
-			if s.Health != nil {
-				probe, ok := cmd.(prober)
-				if !ok {
-					return fmt.Errorf("%s: runtime cannot probe", s.Name)
-				}
-				st.status = "checking"
-				view.State(s.Name, st.status)
-				go watchHealth(child, s, probe, func(status string) {
-					select {
-					case events <- event{s.Name, a, status, nil}:
-					case <-child.Done():
-					}
-				})
-			}
+			st.status = "starting"
+			view.State(s.Name, st.status)
+			pending++
+			go startService(ctx, s, start, starts, events)
 		}
 		var e event
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case r := <-starts:
+			pending--
+			st := states[r.name]
+			st.current = r.attempt
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if r.err != nil {
+				return fmt.Errorf("%s: %w", r.name, r.err)
+			}
+			st.started = true
+			st.status = "running"
+			view.State(r.name, st.status)
+			s := services[r.name]
+			if s.Health != nil {
+				probe, ok := r.attempt.process.(prober)
+				if !ok {
+					return fmt.Errorf("%s: runtime cannot probe", r.name)
+				}
+				st.status = "checking"
+				view.State(s.Name, st.status)
+				go watchHealth(r.ctx, s, probe, func(status string) {
+					select {
+					case events <- event{s.Name, r.attempt, status, nil}:
+					case <-r.ctx.Done():
+					}
+				})
+			}
+			continue
 		case name, open := <-reloads:
 			if !open {
 				reloads = nil

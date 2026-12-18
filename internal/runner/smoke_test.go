@@ -82,3 +82,66 @@ func TestSmoke(t *testing.T) {
 	}
 	l.Close()
 }
+
+func TestUlimitsSmoke(t *testing.T) {
+	if os.Getenv("GO_COMPOSE_SMOKE") != "1" {
+		t.Skip("set GO_COMPOSE_SMOKE=1 to pull BusyBox")
+	}
+	plan, _, err := compose.Parse([]byte(`services:
+  client:
+    image: busybox:1.37
+    ulimits:
+      nofile: {soft: 1024, hard: 2048}
+      memlock: -1
+    command: [sh, -ec, 'test "$$(ulimit -Sn)" = 1024 && test "$$(ulimit -Hn)" = 2048 && test "$$(ulimit -l)" = unlimited && echo ready']
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	o := smokeObserver{ready: make(chan struct{}, 1)}
+	if err := runner.PullMissing.Run(ctx, plan, o); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-o.ready:
+	default:
+		t.Fatal("guest limits were not applied")
+	}
+}
+
+func TestShmSizeSmoke(t *testing.T) {
+	if os.Getenv("GO_COMPOSE_SMOKE") != "1" {
+		t.Skip("set GO_COMPOSE_SMOKE=1 for BusyBox shared memory")
+	}
+	plan, _, err := compose.Parse([]byte(`services:
+  client:
+    image: busybox:1.37
+    user: "1000:1000"
+    shm_size: 16m
+    command:
+      - sh
+      - -ec
+      - |
+        test "$$(id -u)" = 1000
+        grep -q ' /dev/shm tmpfs ' /proc/mounts
+        test "$$(df -k /dev/shm | awk 'END {print $$2}')" = 16384
+        touch /dev/shm/test
+        echo ready
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	o := smokeObserver{ready: make(chan struct{}, 1)}
+	if err := runner.PullMissing.Run(ctx, plan, o); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-o.ready:
+	default:
+		t.Fatal("guest failed to verify shared memory")
+	}
+}

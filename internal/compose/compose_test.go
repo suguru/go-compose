@@ -48,3 +48,32 @@ func TestRejectUnsupported(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceShmSize(t *testing.T) {
+	t.Setenv("SHM_CAPACITY", "256m")
+	for input, want := range map[string]int64{
+		"65536":             65536,
+		"'64KB'":            64 << 10,
+		"'${SHM_CAPACITY}'": 256 << 20,
+		"128MiB":            128 << 20,
+		"1.5g":              1536 << 20,
+	} {
+		plan, _, err := Parse([]byte("services:\n  app: {image: demo, shm_size: " + input + "}\n  other: {image: other}"))
+		if err != nil {
+			t.Errorf("%s: %v", input, err)
+			continue
+		}
+		if plan[0].ShmSize != want || plan[1].ShmSize != 0 {
+			t.Errorf("%s: got %d and %d", input, plan[0].ShmSize, plan[1].ShmSize)
+		}
+	}
+}
+
+func TestInvalidShmSize(t *testing.T) {
+	for _, input := range []string{"0", "-1", "null", "false", "[]", "1bogus", "99999999999999999g", "16m, volumes: [/dev/shm]", "16m, volumes: [/dev]", "16m, volumes: [/dev/shm/data]"} {
+		_, _, err := Parse([]byte("services: {app: {image: demo, shm_size: " + input + "}}"))
+		if err == nil || !strings.Contains(err.Error(), "services.app.shm_size") {
+			t.Errorf("%s: %v", input, err)
+		}
+	}
+}

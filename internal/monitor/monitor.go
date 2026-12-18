@@ -20,9 +20,10 @@ func (Plain) Output(name string, stderr bool) io.Writer {
 }
 
 type lines struct {
-	mu   sync.Mutex
-	buf  []byte
-	emit func(string)
+	mu     sync.Mutex
+	buf    []byte
+	emit   func(string)
+	skipLF bool
 }
 
 func (w *lines) Write(p []byte) (int, error) {
@@ -30,13 +31,27 @@ func (w *lines) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	n := len(p)
 	for len(p) > 0 {
-		part, rest, found := bytes.Cut(p, []byte{'\n'})
-		w.buf = append(w.buf, part...)
-		if found || len(w.buf) >= 8192 {
-			w.emit(string(w.buf))
-			w.buf = w.buf[:0]
+		if w.skipLF {
+			w.skipLF = false
+			if p[0] == '\n' {
+				p = p[1:]
+				continue
+			}
 		}
-		p = rest
+		end := bytes.IndexAny(p, "\r\n")
+		if end < 0 {
+			w.buf = append(w.buf, p...)
+			if len(w.buf) >= 8192 {
+				w.emit(string(w.buf))
+				w.buf = w.buf[:0]
+			}
+			break
+		}
+		w.buf = append(w.buf, p[:end]...)
+		w.emit(string(w.buf))
+		w.buf = w.buf[:0]
+		w.skipLF = p[end] == '\r'
+		p = p[end+1:]
 	}
 	return n, nil
 }
@@ -46,5 +61,6 @@ func (w *lines) Flush() {
 	if len(w.buf) > 0 {
 		w.emit(string(w.buf))
 		w.buf = nil
+		w.skipLF = true
 	}
 }

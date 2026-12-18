@@ -27,6 +27,9 @@ type row struct {
 	state, cpu, mem                 string
 	started                         time.Time
 }
+
+func (r *row) preparing() bool { return r.state == "building" || r.state == "pulling" }
+
 type dashboard struct {
 	mu      sync.Mutex
 	rows    map[string]*row
@@ -138,7 +141,9 @@ func (m model) frame() string {
 		r := d.rows[s.Name]
 		age := "—"
 		color := "33"
-		if !r.started.IsZero() {
+		if r.preparing() {
+			age = time.Since(r.changed).Truncate(time.Second).String()
+		} else if !r.started.IsZero() {
 			age = time.Since(r.started).Truncate(time.Second).String()
 		}
 		switch r.state {
@@ -184,6 +189,7 @@ type model struct {
 	done                    <-chan struct{}
 	stopping, quit          bool
 	detail, logsOnly        bool
+	lastPreparation         string
 	logEnd, column          int
 }
 
@@ -235,6 +241,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selected = max(0, m.selected-1)
 		}
 	case refreshMsg:
+		// Follow each new build or pull once. Leave manual navigation and open
+		// service details alone while it is in progress.
+		if !m.detail && !m.stopping {
+			m.dashboard.mu.Lock()
+			for i, s := range m.plan {
+				if m.dashboard.rows[s.Name].preparing() && m.lastPreparation != s.Name {
+					m.selected, m.lastPreparation = i, s.Name
+					break
+				}
+			}
+			m.dashboard.mu.Unlock()
+		}
 		return m, refresh()
 	case stackDoneMsg:
 		return m, tea.Quit
@@ -276,5 +294,21 @@ func Live(parent context.Context, plan []compose.Service, run func(context.Conte
 	if final.(model).quit && errors.Is(runErr, context.Canceled) {
 		return nil
 	}
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		// The alternate screen disappears on exit, including on fast failures.
+		d.printPreparationTail(os.Stderr)
+	}
 	return runErr
+}
+
+func (d *dashboard) printPreparationTail(w io.Writer) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for name, r := range d.rows {
+		if r.preparing() {
+			for _, entry := range r.logs[max(0, len(r.logs)-logLimit):] {
+				fmt.Fprintln(w, name, entry.marker(), entry.text)
+			}
+		}
+	}
 }

@@ -39,14 +39,14 @@ setting that changes behavior.
 | Project files | Implemented | Repeatable `-f`, per-file YAML anchors and merge keys, service field `!reset` and `!override`, top-level `name`. |
 | `pull_policy` | Implemented | `missing`, `if_not_present`, `always`, `never`, and `build` for local builds. |
 | Long-form `env_file` | Implemented | Path, optional files and raw values. |
-| `volumes` | MVP | Read-only and writable directory binds, project-local named volumes, short and long syntax. |
+| `volumes` | MVP | Read-only and writable file and directory binds, local named volumes and anonymous volumes, short and long syntax. |
 | Custom networks, aliases, UDP, outbound access | Later | Require explicit routing and access rules. |
 | Profiles | Implemented | Repeatable `--profile` or `COMPOSE_PROFILES`. |
 | Selected services, `run` | Later | Select a subset of the stack or run a one-off command. |
 | `restart` | Implemented | Foreground retries with capped backoff. |
 | Stop overrides, resource limits | Later | Require enforceable runtime behavior and failure tests. |
 | `up -d`, `down`, `ps`, `exec`, historical logs | Out | Cross-command control would require a surviving process and state discovery. |
-| `build` | Implemented | Local Dockerfile contexts, targets and explicit arguments via go-linux-buildkit. |
+| `build` | Implemented | Local Dockerfile contexts, targets, explicit arguments and public build networking via go-linux-buildkit. |
 | Private registry login | Out | Use public images or scratch. |
 | `deploy`, scaling, privileged mode, devices, host networking, secrets, configs | Out | Outside the local disposable-stack scope. |
 

@@ -162,3 +162,42 @@ func TestReloadSelectedService(t *testing.T) {
 		t.Fatal("unexpected reload")
 	}
 }
+
+func TestDashboardFollowsBuild(t *testing.T) {
+	d := &dashboard{rows: map[string]*row{"web": {}, "search": {}}}
+	m := model{dashboard: d, plan: []compose.Service{{Name: "web"}, {Name: "search"}}, width: 90, height: 6}
+	fmt.Fprint(d.Output("web", false), "previous\nprevious\n")
+	d.State("search", "building")
+	out := d.Output("search", false)
+	fmt.Fprint(out, "10%\r50%\r")
+	fmt.Fprint(out, "\n")
+	fmt.Fprintln(d.Output("search", true), "warning")
+	next, _ := m.Update(refreshMsg{})
+	m = next.(model)
+	frame := ansi.Strip(m.frame())
+	if m.selected != 1 || !strings.Contains(frame, "50%") || !strings.Contains(frame, "! warning") {
+		t.Fatal(frame)
+	}
+	m.selected = 0
+	next, _ = m.Update(refreshMsg{})
+	if next.(model).selected != 0 {
+		t.Fatal("manual selection lost")
+	}
+	var tail strings.Builder
+	d.printPreparationTail(&tail)
+	if tail.String() != "search | 10%\nsearch | 50%\nsearch ! warning\n" {
+		t.Fatal(tail.String())
+	}
+}
+
+func TestDashboardFollowsPull(t *testing.T) {
+	d := &dashboard{rows: map[string]*row{"api": {}, "db": {}}}
+	m := model{dashboard: d, plan: []compose.Service{{Name: "api"}, {Name: "db"}}, width: 100, height: 5}
+	d.State("db", "pulling")
+	fmt.Fprintln(d.Output("db", false), "Downloading abc  50%")
+	next, _ := m.Update(refreshMsg{})
+	frame := ansi.Strip(next.(model).frame())
+	if !strings.Contains(frame, "> ▾ db") || !strings.Contains(frame, "pulling") || !strings.Contains(frame, "50%") {
+		t.Fatal(frame)
+	}
+}

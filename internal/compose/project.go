@@ -97,6 +97,9 @@ func loadProject(files [][]byte, vars variables) (*yaml.Node, string, error) {
 	merged := map[string]any{}
 	for i, doc := range docs {
 		if err := mapping(doc, "project", func(key string, n *yaml.Node) error {
+			if key == "volumes" {
+				return vars.expand(n, key)
+			}
 			if key != "services" {
 				return nil
 			}

@@ -15,6 +15,8 @@ func TestCLI(t *testing.T) {
 		{[]string{"config", "-f", "../../testdata/build/compose.yaml"}, 0},
 		{[]string{"build", "-f", file, "--pull", "never"}, 0},
 		{[]string{"build", "-f", file, "--tui"}, 2},
+		{[]string{"build", "-f", file, "--no-cache"}, 0},
+		{[]string{"config", "-f", file, "--no-cache"}, 2},
 		{[]string{"-f", file, "config", "--tui"}, 2},
 		{[]string{"-f", file, "-f", file, "config"}, 0},
 		{[]string{"up", "-d"}, 2},

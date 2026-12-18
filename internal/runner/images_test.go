@@ -98,3 +98,57 @@ func TestServicePullPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryRef(t *testing.T) {
+	const pin = "@sha256:3e646bcda0d9448ffa3d2024eef04e1bca95528ec19b9e8b76749da9d97d4a10"
+	for input, want := range map[string]string{
+		"public.ecr.aws/docker/library/mysql:8.0.43" + pin: "public.ecr.aws/docker/library/mysql" + pin,
+		"mysql:8.0.43" + pin:                   "mysql" + pin,
+		"localhost:5000/project/mysql:8" + pin: "localhost:5000/project/mysql" + pin,
+		"localhost:5000/project/mysql" + pin:   "localhost:5000/project/mysql" + pin,
+		"mysql:8.0.43":                         "mysql:8.0.43",
+		"mysql:8@sha256:bad":                   "mysql:8@sha256:bad",
+	} {
+		if got := registryRef(input); got != want {
+			t.Errorf("%s: got %s, want %s", input, got, want)
+		}
+	}
+}
+
+func TestTaggedDigestPullAndCache(t *testing.T) {
+	const config = `{"architecture":"arm64","os":"linux","config":{}}`
+	configID := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(config)))
+	manifest := fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":%q},"layers":[]}`, configID)
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(manifest)))
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/docker/library/mysql/manifests/" + digest:
+			fmt.Fprint(w, manifest)
+		case "/v2/docker/library/mysql/blobs/" + configID:
+			fmt.Fprint(w, config)
+		default:
+			t.Errorf("unexpected registry request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer registry.Close()
+	repo := strings.TrimPrefix(registry.URL, "http://") + "/docker/library/mysql"
+	opts := oci.Options{CacheDir: t.TempDir()}
+	for _, tc := range []struct {
+		policy PullPolicy
+		tag    string
+	}{
+		{PullMissing, ":8.0.43"},
+		{PullNever, ""},
+		{PullNever, ":8.0.43"},
+	} {
+		image, err := tc.policy.resolve(t.Context(), repo+tc.tag+"@"+digest, opts, func(string) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		image.Close()
+	}
+	if _, err := PullNever.resolve(t.Context(), repo+":8.0.43", opts, func(string) {}); !errors.Is(err, oci.ErrNotCached) {
+		t.Fatalf("tag-only cache should be separate: %v", err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -31,14 +32,26 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		return fmt.Errorf("invalid pull policy %q", policy)
 	}
 	mounts := map[string][]linux.Mount{}
+	files := map[string][]fileMount{}
 	for _, s := range plan {
 		for i, v := range s.Volumes {
-			dir, err := openVolume(v)
+			if v.Anonymous {
+				tmp, err := os.MkdirTemp("", "go-compose-volume-*")
+				if err != nil {
+					return fmt.Errorf("services.%s.volumes[%d]: %w", s.Name, i, err)
+				}
+				defer os.RemoveAll(tmp)
+				v.HostPath = tmp
+			}
+			mount, err := openVolume(v)
 			if err != nil {
 				return fmt.Errorf("services.%s.volumes[%d]: %w", s.Name, i, err)
 			}
-			defer dir.Close()
-			mounts[s.Name] = append(mounts[s.Name], linux.Mount{Path: v.Target, FS: dir, ReadOnly: v.ReadOnly})
+			defer mount.Close()
+			mounts[s.Name] = append(mounts[s.Name], mount.Mount)
+			if mount.isFile {
+				files[s.Name] = append(files[s.Name], fileMount{index: i, source: mount.Path + "/file", target: v.Target})
+			}
 		}
 	}
 	images := map[string]*oci.Image{}
@@ -50,7 +63,7 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 	var network linux.Network
 	for _, s := range plan {
 		effective := policy.forService(s.PullPolicy)
-		key := reference{s.Image, effective}
+		key := reference{registryRef(s.Image), effective}
 		if s.Build != nil {
 			image, err := effective.buildImage(ctx, s, view, oci.Options{})
 			if err != nil {
@@ -61,7 +74,7 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		} else if image := references[key]; image != nil {
 			images[s.Name] = image
 		} else {
-			image, err := effective.resolve(ctx, s.Image, oci.Options{}, func(state string) { view.State(s.Name, state) })
+			image, err := effective.pullImage(ctx, s.Name, s.Image, view)
 			if err != nil {
 				return fmt.Errorf("%s: image %s: %w", s.Name, s.Image, err)
 			}
@@ -85,12 +98,23 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		if err != nil {
 			return nil, nil, err
 		}
+		for _, file := range files[s.Name] {
+			if err := file.bind(ctx, vm); err != nil {
+				return nil, vm, fmt.Errorf("services.%s.volumes[%d]: %w", s.Name, file.index, err)
+			}
+		}
+		if s.ShmSize > 0 {
+			if err := mountShm(ctx, vm, s.ShmSize); err != nil {
+				return nil, vm, fmt.Errorf("services.%s.shm_size: %w", s.Name, err)
+			}
+		}
 		for _, p := range s.Ports {
 			_, err = vm.Publish("tcp", fmt.Sprintf("127.0.0.1:%d", p.Host), fmt.Sprintf("127.0.0.1:%d", p.Guest))
 			if err != nil {
 				return nil, vm, err
 			}
 		}
+		args = withUlimits(s.Ulimits, args)
 		cmd := vm.Command(args[0], args[1:]...)
 		cmd.Stdout = view.Output(s.Name, false)
 		cmd.Stderr = view.Output(s.Name, true)
@@ -100,16 +124,33 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		if sampler, ok := view.(Sampler); ok {
 			go sampler.Sample(ctx, s.Name, vm)
 		}
-		return &loggedProcess{cmd, vm}, vm, nil
+		return &loggedProcess{cmd, vm, s.Ulimits}, vm, nil
 	})
+}
+
+// Mount once per guest so the service and probes share the same tmpfs.
+func mountShm(ctx context.Context, vm *linux.Machine, size int64) error {
+	options := fmt.Sprintf("nosuid,nodev,noexec,mode=1777,size=%d", size)
+	for _, cmd := range []*linux.Cmd{
+		vm.Command("mkdir", "-p", "/dev/shm"),
+		vm.Command("mount", "-t", "tmpfs", "-o", options, "shm", "/dev/shm"),
+	} {
+		cmd.User, cmd.Dir = "0:0", "/"
+		if out, err := cmd.CombinedOutput(ctx); err != nil {
+			return fmt.Errorf("%s /dev/shm: %w %s", cmd.Args[0], err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
 }
 
 type loggedProcess struct {
 	*linux.Cmd
-	vm *linux.Machine
+	vm     *linux.Machine
+	limits []compose.Ulimit
 }
 
 func (p *loggedProcess) Probe(ctx context.Context, args []string) error {
+	args = withUlimits(p.limits, args)
 	return p.vm.Command(args[0], args[1:]...).Run(ctx)
 }
 

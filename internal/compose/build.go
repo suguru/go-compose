@@ -9,8 +9,9 @@ import (
 )
 
 type Build struct {
-	Context, Target string
-	Args            map[string]string
+	NoCache                              bool
+	Context, Dockerfile, Target, Network string
+	Args                                 map[string]string
 }
 
 func parseBuild(n *yaml.Node, dir, loc string) (*Build, error) {
@@ -26,15 +27,30 @@ func parseBuild(n *yaml.Node, dir, loc string) (*Build, error) {
 				v, err := value(item, field)
 				b.Context = v
 				return err
+			case "no_cache":
+				if item.Tag != "!!bool" {
+					return fmt.Errorf("%s: expected boolean", field)
+				}
+				return item.Decode(&b.NoCache)
+			case "network":
+				mode, err := value(item, field)
+				if err != nil || mode != "default" && mode != "none" {
+					return fmt.Errorf("%s: expected default or none", field)
+				}
+				b.Network = mode
 			case "target":
 				v, err := value(item, field)
 				b.Target = v
 				return err
 			case "dockerfile":
 				v, err := value(item, field)
-				if err != nil || v != "Dockerfile" && v != "./Dockerfile" {
-					return fmt.Errorf("%s: only Dockerfile in the context root is supported", field)
+				if err != nil {
+					return err
 				}
+				if !filepath.IsLocal(v) || filepath.Clean(v) == "." || strings.TrimSpace(v) == "" || strings.Contains(v, "://") || strings.ContainsRune(v, 0) {
+					return fmt.Errorf("%s: expected a file inside the build context", field)
+				}
+				b.Dockerfile = filepath.Clean(v)
 			case "args":
 				return b.parseArgs(item, field)
 			default:

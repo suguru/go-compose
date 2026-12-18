@@ -57,17 +57,19 @@ or starting guests. Each service needs `image` or `build`.
 | [Project files](#combine-compose-files) | Supported | Repeatable `-f`, top-level `name`, file-local YAML anchors and merge keys, and service field `!reset` and `!override`. |
 | [`include`](#include-local-compose-projects) | Partial | Local files, nested includes, override lists, `project_directory` and `env_file`. Remote sources are unsupported. |
 | [Profiles and interpolation](#profiles-and-environment-files) | Supported | `profiles`, `--profile`, `COMPOSE_PROFILES`, shell variables, `.env` and repeatable `--env-file`. |
-| `image` | Partial | Public Linux ARM64 images by tag or digest. Guest CPU execution is emulated on all hosts. |
-| [`build`](#build-a-local-service) | Partial | Local contexts with a root `Dockerfile`, `args` and `target`. A local build takes precedence over `image`. |
+| `image` | Partial | Public Linux ARM64 images by tag, digest or both. In `name:tag@sha256:…`, the digest pins the image. Guest CPU execution is emulated on all hosts. |
+| [`build`](#build-a-local-service) | Partial | Local contexts with `dockerfile`, `args`, `target`, `network` and `no_cache`. A local build takes precedence over `image`. |
 | [`pull_policy`](#image-cache) | Partial | `missing`, `if_not_present`, `always`, `never` and `build`. Explicit `--pull` takes precedence. |
 | [`command`, `entrypoint`](#commands-and-guest-users) | Supported | Strings and argument lists, including empty overrides. Shell operators require an explicit guest shell. |
+| [`shm_size`](#guest-resource-limits) | Partial | Per-service `/dev/shm` capacity. Requires guest `mkdir` and `mount`. |
+| [`ulimits`](#guest-resource-limits) | Partial | Per-process limits for services and health checks. Requires a guest shell. |
 | `user`, `working_dir` | Supported | Guest user and optional group by name or ID. Use an absolute guest directory. |
 | [`environment`, `env_file`](#profiles-and-environment-files) | Supported | String maps or lists, bare variable names, ordered files, optional files and raw values. |
 | [`depends_on`](#health-checks-and-restarts) | Partial | Short lists order startup only. Long syntax supports `service_started`, `service_healthy` and `service_completed_successfully`. Dependencies must be required. |
 | [`healthcheck`](#health-checks-and-restarts) | Partial | Explicit Compose checks, timing, retries and disabling. Image-defined checks do not run automatically. |
 | [`restart`](#health-checks-and-restarts) | Partial | `no`, `on-failure[:N]`, `always` and `unless-stopped` while the CLI runs. |
-| [`volumes`](#volumes) | Partial | Directory binds and project-local named volumes, short or long syntax, writable or read-only. |
-| Networking | Partial | One private network with service-name resolution. No custom networks, aliases or outbound guest internet access. |
+| [`volumes`](#volumes) | Partial | File and directory binds, local named volumes and anonymous volumes in short or long syntax. |
+| Networking | Partial | One private network with service-name resolution. No custom networks, aliases or outbound internet access for running services. |
 | `ports` | Partial | Fixed TCP mappings such as `"8080:80"` or `"127.0.0.1:8080:80"`. Listeners bind to loopback only. |
 | `version`, `x-*` | Ignored | Obsolete `version` emits a warning. Top-level and service extensions can hold reusable YAML defaults. |
 | Detached mode and service selection | Unsupported | No `up -d`, `up SERVICE`, `down`, `ps`, `exec`, `run` or `logs` commands. |
@@ -164,6 +166,38 @@ also drops the image’s default command. An empty string or `[]` clears
 the corresponding default. The result must include an executable.
 Set `user` to a guest name or numeric UID with an optional group or GID,
 such as `user: "1000:1001"`. Health checks run as that user too.
+
+## Guest resource limits
+
+Set `ulimits` on a service. An integer sets both limits. Use `soft` and
+`hard` to set them separately. The value `-1` means unlimited.
+
+```yaml
+services:
+  search:
+    build:
+      context: .
+      dockerfile: ./docker/compose/Dockerfile.opensearch
+    shm_size: 256m
+    ulimits:
+      memlock: {soft: -1, hard: -1}
+      nofile: 65536
+```
+
+Set `shm_size` to a positive byte count or a size such as `256m` or `1g`.
+Before starting the service, go-compose runs `mkdir` and `mount` as guest
+root to create a private tmpfs at `/dev/shm`. The service and health checks
+share it as the configured user. Its contents disappear on restart. The
+size limits filesystem capacity without increasing guest RAM. Omit
+`shm_size` to keep the guest default. Volume mounts at `/dev`, `/dev/shm`
+or below `/dev/shm` conflict with this setting.
+
+The guest's `/bin/sh` applies the limits before running the service and
+each health check. It uses `prlimit` when available. Otherwise, the shell
+must support the requested `ulimit` flags. For example, `memlock` is in
+bytes and requires `prlimit` for values that are not whole KiB.
+If the guest user lacks permission to raise a hard limit or the guest
+cannot apply a limit, the command fails. Host limits are unchanged.
 
 ## Profiles and environment files
 
@@ -263,21 +297,81 @@ go run . -f "$work/compose.yaml" up --no-tui --pull never
 ```
 
 The service prints `Hello from go-compose` and exits. The standalone
-`build` step is optional. It builds enabled local services and caches the
-converted images by digest without starting the stack. Each `up` evaluates
-the Dockerfiles again before starting any services. If a service specifies
-both `build` and `image`, it runs its own build. The image name is neither
-pulled nor registered as a tag for other services.
+`build` step is optional. It saves completed images without starting the
+stack. The following `up` reuses the [cached build](#image-cache). If a
+service specifies both `build` and `image`, it uses the local build. The
+image name is neither pulled nor registered as a tag for other services.
+
+Both `build` and `up` show context preparation, the selected Dockerfile and
+target, live `RUN` output, and image loading. The dashboard selects each
+new build or pull and prints its last 12 log lines on failure. Use
+`up --no-tui` to keep the full stream in the terminal. Service image and
+Dockerfile base pulls show manifest resolution and downloaded bytes for
+each registry blob. Percentages appear when the registry sends a size.
+
+To select another Dockerfile, set `dockerfile` to a path inside the build
+context. For example, `COPY input /input` still reads `input` beside
+`compose.yaml` in this configuration.
+
+```yaml
+services:
+  search:
+    build:
+      context: .
+      dockerfile: ./docker/compose/Dockerfile.opensearch
+```
+
+For custom paths, go-compose stages a temporary context where `Dockerfile`
+refers to the selected file. Its adjacent `.dockerignore` file (for example,
+`Dockerfile.opensearch.dockerignore`) takes precedence over the context's
+`.dockerignore`. Staging skips ignored directories unless a negated pattern
+could include files inside them. Long scans report the current path and
+file counts. For large projects, exclude unneeded directories such as
+`.git` and `node_modules` in the applicable ignore file.
+
+For custom Dockerfiles, `COPY docker/config.yml /etc/app/` looks up just
+that file. `ADD configs/*.json /etc/app/` lists only `configs/` and stages
+the matches. Copies from other stages need no host files. A Dockerfile
+without local inputs skips the context scan.
+
+`COPY .`, variable sources, recursive globs and `RUN --mount` instructions
+can require a full scan. For a large context, name specific sources when
+possible. If a base image relies on inherited `ONBUILD` instructions to
+copy local files, use the default root `Dockerfile` to keep the full context
+available.
 
 Use trusted contexts only. [go-linux-buildkit](https://github.com/suguru/go-linux-buildkit)
-reads the context root's `Dockerfile` and builds for Linux ARM64. Custom
-Dockerfile paths, remote contexts, remote ADD sources and networking in
-RUN instructions are disabled. Both `--pull missing` and `--pull always`
-allow anonymous pulls for Dockerfile bases. The builder cannot use the
-runtime image cache for bases. Use `--pull never` with `FROM scratch` or
-stages derived from scratch for offline builds.
+builds for Linux ARM64. Remote contexts and remote `ADD` sources are
+disabled. The builder pulls public base images anonymously and cannot
+use the runtime image cache for bases.
+
+By default, Dockerfile `RUN` commands can resolve public names and reach
+public destinations, so commands such as `apt-get update` can download
+packages. This also applies to `build.network: default`. Private addresses,
+host networking and outbound access for running services remain disabled.
+
+- Set `network: none` under `build` to disable networking for all `RUN`
+  commands while still allowing base image pulls.
+- Use `RUN --network=none` in the Dockerfile to isolate a single step.
+- Use `--pull never` or `pull_policy: never` for an offline build. This
+  disables both base pulls and `RUN` networking. Use `FROM scratch` or
+  stages derived from scratch in this mode.
 
 ## Image cache
+
+`build` and `up` share completed local images across invocations. A
+`Using cached build image` message means go-compose skipped staging,
+base image pulls and Dockerfile execution. The lookup hashes the Dockerfile,
+target, arguments, build network setting, ignore rules and selected local
+inputs. A broad `COPY .` still reads all included files to check for changes.
+The OS user cache holds the build index under `go-compose/builds` and
+converted images under `go-linux/images`.
+
+Mutable base tags and network responses do not invalidate a cached build.
+Use `go-compose build --no-cache` or `go-compose up --no-cache` to rebuild
+and refresh the cache. Set `build.no_cache: true` or `pull_policy: build`
+to rebuild a specific service. `--pull always` also forces a rebuild.
+`--pull never` can reuse a completed build offline.
 
 For services without `build`, `up` normally reuses converted images from the shared go-linux cache
 (`go-linux/images` under the OS user cache directory). A cache hit skips
@@ -285,8 +379,8 @@ registry requests entirely, including for mutable tags like `latest`.
 Both plain and TUI modes accept the same policies.
 
 Set `pull_policy` per service to `missing` (also `if_not_present`), `always`,
-or `never`. An explicit `--pull` overrides service policies. Services with
-`build` always build locally, and `never` blocks base-image pulls.
+or `never`. An explicit `--pull` overrides service policies. For local builds,
+`never` blocks base-image pulls.
 `pull_policy: build` requires a build context. Time-based policies are
 unsupported.
 
@@ -296,8 +390,8 @@ unsupported.
 | `go-compose up --pull always` | Check the registry for updates and reuse unchanged images. |
 | `go-compose up --pull never` | Require cached images. Fail before startup if any are missing. |
 
-Run `up --pull always` when you want to refresh a tag. Only the base image
-is cached. Each run still starts fresh guests.
+Run `up --pull always` when you want to refresh a tag. Each run starts
+fresh guests, including when the image comes from the cache.
 
 ## Dashboard
 
@@ -336,6 +430,14 @@ Run the [volume example](testdata/volumes/compose.yaml) twice with
 line from the read-only input to a named volume and copies the accumulated
 text to `testdata/volumes/output/messages.txt`.
 
+- **Bind files** use `./opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro`
+  or a long-form `type: bind` mount. Create the host file before starting.
+  Only that file is shared. Other files in the guest directory remain visible.
+  Writable binds update the host file in place. If an editor replaces the file
+  by renaming a new one over it, run `up` again to mount the replacement.
+  Guest setup uses `/bin/sh`, `mkdir` and `mount` as guest root. go-linux buffers
+  writable file shares in memory, up to 256 MiB per share. Use directory binds
+  for large or frequently updated files.
 - **Bind directories** use `./input:/input:ro` or `./output:/output:rw`.
   Paths are absolute or relative to the Compose file (`./` or `../`).
   Writable binds create missing directories. Read-only sources must exist.
@@ -344,12 +446,40 @@ text to `testdata/volumes/output/messages.txt`.
 - **Named volumes** use `history:/history` with `history: {}` under top-level
   `volumes:`. Services in the same project directory share
   `.go-compose/volumes/history/`. New volumes start empty and survive shutdown.
+- **Anonymous volumes** use a target alone, such as `/cache`, or long syntax
+  with `type: volume` and no `source`. Each mount starts empty and keeps its
+  contents across service restarts. **Stopping the stack removes anonymous
+  volumes.** Use a named volume to keep data across runs.
 - Long syntax accepts `type` (`bind` or `volume`), `source`, `target`, and
-  `read_only`. Mounts default to writable. Only directories are supported.
-  Anonymous volumes, external drivers, and copying image contents into new
-  volumes are unsupported.
+  `read_only`. Mounts default to writable.
+  New volumes do not copy files from the image.
 
-Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run TestVolumeSmoke ./internal/runner`
+```yaml
+services:
+  search:
+    image: busybox:1.37
+    volumes:
+      - data:/data
+      - /cache
+    command: [sh, -ec, "echo started >> /data/log && touch /cache/marker"]
+volumes:
+  data:
+    driver: local
+    name: search-data
+```
+
+An explicit `name` uses `.go-compose/volumes/search-data/` in this example,
+regardless of the project name. `external: true` requires an existing
+directory under `.go-compose/volumes/` and accepts only `name` alongside it.
+go-compose never looks up Docker daemon volumes. Local volume `labels` are
+kept as metadata in the service plan.
+
+For an existing host file or directory, use `driver: local` with
+`driver_opts: {type: none, device: ./input, o: "bind,ro"}`. Relative devices
+resolve from the declaring Compose directory. Use `o: bind` for writable
+access. Other drivers and arbitrary host mount options are unsupported.
+
+Run `GO_COMPOSE_SMOKE=1 go test -count=1 -run VolumeSmoke ./internal/runner`
 to verify persistence and read-only enforcement in a temporary directory.
 
 ## Development checks

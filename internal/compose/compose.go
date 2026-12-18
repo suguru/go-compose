@@ -9,11 +9,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/compose-spec/compose-go/v2/types"
 	"go.yaml.in/yaml/v3"
 )
 
 type Service struct {
 	Build                     *Build
+	Ulimits                   []Ulimit
+	ShmSize                   int64 // /dev/shm capacity in bytes, zero keeps the guest default.
 	Profiles                  []string
 	Entrypoint, Command       []string
 	EnvFiles                  []EnvFile
@@ -89,6 +92,14 @@ func (s *Service) field(k string, n *yaml.Node) error {
 		s.Command, err = command(n, loc)
 	case "entrypoint":
 		s.Entrypoint, err = command(n, loc)
+	case "shm_size":
+		var size types.UnitBytes
+		if (n.Tag != "!!int" && n.Tag != "!!str") || size.DecodeMapstructure(n.Value) != nil || size <= 0 {
+			return fmt.Errorf("%s: expected a positive byte count or size such as 256m", loc)
+		}
+		s.ShmSize = int64(size)
+	case "ulimits":
+		s.Ulimits, err = parseUlimits(n, loc)
 	case "user":
 		s.User, err = parseUser(n, loc)
 	case "pull_policy":
@@ -192,7 +203,7 @@ func (o Options) ParseFiles(files [][]byte, dir string) ([]Service, []string, er
 		profiles: profiles,
 		pending:  map[string]Service{},
 		names:    map[string]bool{},
-		declared: map[string]bool{},
+		declared: map[string]volumeDeclaration{},
 		ports:    map[int]string{},
 		dirs:     map[string]string{},
 		active:   map[string]bool{},
@@ -209,7 +220,8 @@ type planBuilder struct {
 	project            string
 	profiles, warnings []string
 	pending            map[string]Service
-	names, declared    map[string]bool
+	names              map[string]bool
+	declared           map[string]volumeDeclaration
 	ports              map[int]string
 	dirs               map[string]string
 	active             map[string]bool // canonical file paths on the current include chain
@@ -227,7 +239,12 @@ func (p *planBuilder) collect(root *yaml.Node, src projectSource) error {
 			p.warnings = append(p.warnings, "version is obsolete and ignored")
 		case strings.HasPrefix(k, "x-"):
 		case k == "volumes":
-			return declarations(n, p.declared)
+			if !src.merged {
+				if err := src.vars.expand(n, k); err != nil {
+					return err
+				}
+			}
+			return declarations(n, p.declared, src.dir)
 		case k == "services":
 			return mapping(n, k, func(name string, node *yaml.Node) error {
 				return p.addService(name, node, src)
@@ -284,6 +301,13 @@ func (p *planBuilder) addService(name string, node *yaml.Node, src projectSource
 		return s.field(key, item)
 	}); err != nil {
 		return err
+	}
+	if s.ShmSize > 0 {
+		for i, v := range s.Volumes {
+			if v.Target == "/dev" || v.Target == "/dev/shm" || strings.HasPrefix(v.Target, "/dev/shm/") {
+				return fmt.Errorf("services.%s.shm_size: conflicts with volumes[%d] at %s", name, i, v.Target)
+			}
+		}
 	}
 	if s.PullPolicy == "build" && s.Build == nil {
 		return fmt.Errorf("services.%s.pull_policy: build requires a build context", name)

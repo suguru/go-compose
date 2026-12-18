@@ -45,10 +45,11 @@ func Run(args []string) int {
 		}
 		return nil
 	})
+	noCache := flags.Bool("no-cache", false, "rebuild local images without reusing previous builds")
 	tui := flags.Bool("tui", true, "show live guest metrics and logs")
 	noTUI := flags.Bool("no-tui", false, "stream prefixed console logs without the dashboard")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE ...] [--env-file FILE] [--profile NAME] config | build [--pull POLICY] | up [--no-tui] [--pull POLICY]")
+		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE ...] [--env-file FILE] [--profile NAME] config | build [--no-cache] [--pull POLICY] | up [--no-cache] [--no-tui] [--pull POLICY]")
 		fmt.Fprintln(flags.Output(), "config validates the stack. build prepares local images. up starts the dashboard. Use up --no-tui for console logs.")
 		flags.PrintDefaults()
 	}
@@ -89,7 +90,7 @@ func Run(args []string) int {
 		return 2
 	}
 	validAction := action == "up" || action == "build" || action == "config"
-	if !validAction || (action != "up" && (tuiSet || noTUISet)) || (action == "config" && pullSet) {
+	if !validAction || (action != "up" && (tuiSet || noTUISet)) || (action == "config" && (pullSet || *noCache)) {
 		flags.Usage()
 		return 2
 	}
@@ -114,6 +115,13 @@ func Run(args []string) int {
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
+	if *noCache {
+		for _, s := range plan {
+			if s.Build != nil {
+				s.Build.NoCache = true
+			}
+		}
+	}
 	if pullSet {
 		for i := range plan {
 			plan[i].PullPolicy = string(policy)
@@ -127,6 +135,15 @@ func Run(args []string) int {
 			source := "image=" + s.Image
 			if s.Build != nil {
 				source = "build=" + s.Build.Context
+				if s.Build.Dockerfile != "" {
+					source += " dockerfile=" + s.Build.Dockerfile
+				}
+				if s.Build.NoCache {
+					source += " no_cache=true"
+				}
+				if s.Build.Network != "" {
+					source += " network=" + s.Build.Network
+				}
 				if s.Build.Target != "" {
 					source += " target=" + s.Build.Target
 				}
@@ -136,6 +153,12 @@ func Run(args []string) int {
 			}
 			if s.User != "" {
 				source += " user=" + s.User
+			}
+			if s.ShmSize > 0 {
+				source += fmt.Sprintf(" shm_size=%d", s.ShmSize)
+			}
+			if len(s.Ulimits) > 0 {
+				source += fmt.Sprintf(" ulimits=%v", s.Ulimits)
 			}
 			if s.PullPolicy != "" {
 				source += " pull_policy=" + s.PullPolicy

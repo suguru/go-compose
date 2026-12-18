@@ -61,7 +61,7 @@ or starting guests. Each service needs `image` or `build`.
 | [`build`](#build-a-local-service) | Partial | Local contexts with `dockerfile`, `args`, `target`, `network` and `no_cache`. A local build takes precedence over `image`. |
 | [`pull_policy`](#image-cache) | Partial | `missing`, `if_not_present`, `always`, `never` and `build`. Explicit `--pull` takes precedence. |
 | [`command`, `entrypoint`](#commands-and-guest-users) | Supported | Strings and argument lists, including empty overrides. Shell operators require an explicit guest shell. |
-| [`shm_size`](#guest-resource-limits) | Partial | Per-service `/dev/shm` capacity. Requires guest `mkdir` and `mount`. |
+| [`shm_size`](#guest-resource-limits) | Partial | Per-service `/dev/shm` capacity. |
 | [`ulimits`](#guest-resource-limits) | Partial | Per-process limits for services and health checks. Requires a guest shell. |
 | `user`, `working_dir` | Supported | Guest user and optional group by name or ID. Use an absolute guest directory. |
 | [`environment`, `env_file`](#profiles-and-environment-files) | Supported | String maps or lists, bare variable names, ordered files, optional files and raw values. |
@@ -185,8 +185,8 @@ services:
 ```
 
 Set `shm_size` to a positive byte count or a size such as `256m` or `1g`.
-Before starting the service, go-compose runs `mkdir` and `mount` as guest
-root to create a private tmpfs at `/dev/shm`. The service and health checks
+Before starting the service, go-compose uses bundled tools to create a
+private tmpfs at `/dev/shm`. The service and health checks
 share it as the configured user. Its contents disappear on restart. The
 size limits filesystem capacity without increasing guest RAM. Omit
 `shm_size` to keep the guest default. Volume mounts at `/dev`, `/dev/shm`
@@ -442,7 +442,8 @@ text to `testdata/volumes/output/messages.txt`.
   Only that file is shared. Other files in the guest directory remain visible.
   Writable binds update the host file in place. If an editor replaces the file
   by renaming a new one over it, run `up` again to mount the replacement.
-  Guest setup uses `/bin/sh`, `mkdir` and `mount` as guest root. go-linux buffers
+  go-compose supplies the mount tools and removes them before starting the
+  service. The image can omit both a shell and `mount`. go-linux buffers
   writable file shares in memory, up to 256 MiB per share. Use directory binds
   for large or frequently updated files.
 - **Bind directories** use `./input:/input:ro` or `./output:/output:rw`.

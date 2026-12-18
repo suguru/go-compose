@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	linux "github.com/goccy/go-linux"
 	"github.com/goccy/go-linux/oci"
@@ -84,6 +85,7 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		}
 		view.State(s.Name, "prepared")
 	}
+	tools := sync.OnceValues(func() ([]byte, error) { return mountTools(ctx) })
 	return supervise(ctx, plan, view, func(ctx context.Context, s compose.Service) (process, io.Closer, error) {
 		args := program(s, images[s.Name].Config())
 		if len(args) == 0 || args[0] == "" {
@@ -98,14 +100,13 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, file := range files[s.Name] {
-			if err := file.bind(ctx, vm); err != nil {
-				return nil, vm, fmt.Errorf("services.%s.volumes[%d]: %w", s.Name, file.index, err)
+		if len(files[s.Name]) > 0 || s.ShmSize > 0 {
+			data, err := tools()
+			if err != nil {
+				return nil, vm, fmt.Errorf("services.%s: load mount tools: %w", s.Name, err)
 			}
-		}
-		if s.ShmSize > 0 {
-			if err := mountShm(ctx, vm, s.ShmSize); err != nil {
-				return nil, vm, fmt.Errorf("services.%s.shm_size: %w", s.Name, err)
+			if err := setupMounts(ctx, vm, s, files[s.Name], data); err != nil {
+				return nil, vm, err
 			}
 		}
 		for _, p := range s.Ports {
@@ -129,15 +130,15 @@ func (policy PullPolicy) Run(ctx context.Context, plan []compose.Service, view O
 }
 
 // Mount once per guest so the service and probes share the same tmpfs.
-func mountShm(ctx context.Context, vm *linux.Machine, size int64) error {
+func mountShm(ctx context.Context, vm *linux.Machine, tool string, size int64) error {
 	options := fmt.Sprintf("nosuid,nodev,noexec,mode=1777,size=%d", size)
 	for _, cmd := range []*linux.Cmd{
-		vm.Command("mkdir", "-p", "/dev/shm"),
-		vm.Command("mount", "-t", "tmpfs", "-o", options, "shm", "/dev/shm"),
+		vm.Command(tool, "mkdir", "-p", "/dev/shm"),
+		vm.Command(tool, "mount", "-t", "tmpfs", "-o", options, "shm", "/dev/shm"),
 	} {
 		cmd.User, cmd.Dir = "0:0", "/"
 		if out, err := cmd.CombinedOutput(ctx); err != nil {
-			return fmt.Errorf("%s /dev/shm: %w %s", cmd.Args[0], err, strings.TrimSpace(string(out)))
+			return fmt.Errorf("%s /dev/shm: %w %s", cmd.Args[1], err, strings.TrimSpace(string(out)))
 		}
 	}
 	return nil

@@ -140,15 +140,20 @@ func TestFileVolumeSmoke(t *testing.T) {
 	plan, _, err := compose.ParseAt([]byte(`services:
   files:
     image: busybox:1.37
+    # Mount setup must work without image utilities on PATH.
+    environment:
+      PATH: /nonexistent
     volumes:
       - ./settings:/etc/custom settings:ro
       - type: bind
         source: ./out
         target: /new dir/result
     command:
-      - sh
+      - /bin/sh
       - -ec
       - |
+        export PATH=/bin:/usr/bin
+        for tool in /.go-compose-tools-*; do test ! -e "$$tool"; done
         test -f /etc/passwd
         test "$$(cat '/etc/custom settings')" = hello
         if (echo fail > '/etc/custom settings') 2>/dev/null; then exit 1; fi

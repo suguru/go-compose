@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -104,14 +105,55 @@ func openFileMount(v compose.Volume, info fs.FileInfo) (*volumeMount, error) {
 	}, nil
 }
 
-func (m fileMount) bind(ctx context.Context, vm *linux.Machine) error {
+// The base guest includes static BusyBox even when the service image has
+// no shell or mount utilities. Read it once per stack on first use.
+func mountTools(ctx context.Context) ([]byte, error) {
+	base, err := linux.New(linux.Config{Limits: linux.Limits{MemoryBytes: 128 << 20}})
+	if err != nil {
+		return nil, err
+	}
+	data, err := base.Command("cat", "/bin/busybox").Output(ctx)
+	return data, errors.Join(err, base.Close())
+}
+
+func setupMounts(ctx context.Context, vm *linux.Machine, s compose.Service, files []fileMount, data []byte) (err error) {
+	guest, err := vm.FS(ctx)
+	if err != nil {
+		return fmt.Errorf("services.%s: mount setup: %w", s.Name, err)
+	}
+	defer func() { err = errors.Join(err, guest.Close()) }()
+	dir := ".go-compose-tools-" + rand.Text()
+	if err := guest.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, guest.Remove(dir)) }()
+	name := dir + "/busybox"
+	if err := guest.WriteFile(name, data, 0700); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, guest.Remove(name)) }()
+
+	for _, file := range files {
+		if err := file.bind(ctx, vm, "/"+name); err != nil {
+			return fmt.Errorf("services.%s.volumes[%d]: %w", s.Name, file.index, err)
+		}
+	}
+	if s.ShmSize > 0 {
+		if err := mountShm(ctx, vm, "/"+name, s.ShmSize); err != nil {
+			return fmt.Errorf("services.%s.shm_size: %w", s.Name, err)
+		}
+	}
+	return nil
+}
+
+func (m fileMount) bind(ctx context.Context, vm *linux.Machine, tool string) error {
 	// Do not truncate an existing target or interpolate paths into shell code.
-	cmd := vm.Command("/bin/sh", "-ec", `
-mkdir -p "$1"
+	cmd := vm.Command(tool, "sh", "-ec", `
+"$0" mkdir -p "$1"
 if [ ! -e "$2" ]; then : >> "$2"; fi
 test -f "$2" || { echo "target is not a regular file" >&2; exit 1; }
-exec mount -o bind "$3" "$2"
-`, "go-compose", path.Dir(m.target), m.target, m.source)
+exec "$0" mount -o bind "$3" "$2"
+`, tool, path.Dir(m.target), m.target, m.source)
 	cmd.User, cmd.Dir = "0:0", "/"
 	if out, err := cmd.CombinedOutput(ctx); err != nil {
 		return fmt.Errorf("bind file at %s: %w %s", m.target, err, strings.TrimSpace(string(out)))

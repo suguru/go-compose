@@ -84,8 +84,8 @@ github.com/sirupsen/logrus v1.10.2 h1:G2SED73/qrAu6YwbdxOD6peLkCBI3z7L+ykJFTXJBB
 github.com/sirupsen/logrus v1.10.2/go.mod h1:SLEg8TqYulVKKfIGHldVp2K2aYz2DKSVBq4g/H5bR7Q=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/suguru/go-linux-buildkit v0.2.0 h1:bZ3sFMWyE0Sdy5js4bfrb0M5EOejeXIv7AzzKaAELx4=
-github.com/suguru/go-linux-buildkit v0.2.0/go.mod h1:mNsJjJ/vxX2OjjAk7D8KOYDFXF6fo3EB+u8FxpVH5S0=
+github.com/suguru/go-linux-buildkit v0.3.0 h1:Wu1i6UUcnlu3Ga9PjhiwJQJNmiFH2h7ok5ma0qihwLs=
+github.com/suguru/go-linux-buildkit v0.3.0/go.mod h1:4ajO6ZlL58hmKYs8i6wcH4WqRkLdyjzeN1mYJsKFFiU=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323 h1:r0p7fK56l8WPequOaR3i9LBqfPtEdXIQbUTzT55iqT4=
 github.com/tonistiigi/dchapes-mode v0.0.0-20250318174251-73d941a28323/go.mod h1:3Iuxbr0P7D3zUzBMAZB+ois3h/et0shEz0qApgHYGpY=
 github.com/tonistiigi/go-csvvalue v0.0.0-20240814133006-030d3b2625d0 h1:2f304B10LaZdB8kkVEaoXvAMVan2tl9AiK4G0odjQtE=

@@ -14,7 +14,7 @@ require (
 	github.com/moby/buildkit v0.35.2
 	github.com/moby/patternmatcher v0.6.1
 	github.com/opencontainers/go-digest v1.0.0
-	github.com/suguru/go-linux-buildkit v0.2.0
+	github.com/suguru/go-linux-buildkit v0.3.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/term v0.49.0
 )

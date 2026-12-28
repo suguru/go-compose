@@ -399,6 +399,21 @@ public destinations, so commands such as `apt-get update` can download
 packages. This also applies to `build.network: default`. Private addresses,
 host networking and outbound access for running services remain disabled.
 
+If a build fails with `Failed to connect` within milliseconds, check whether
+the host resolves to a private address. VPN and zero-trust clients can map
+public names into ranges such as `100.64.0.0/10`. Allow each name explicitly,
+including any redirect targets:
+
+```sh
+go-compose build \
+  --allow-private-host github.com \
+  --allow-private-host release-assets.githubusercontent.com
+```
+
+`build` and `up` accept the flag. It takes exact hostnames, not wildcards or
+addresses, and lets `RUN` commands reach every private address and port behind
+those names. It has no effect on running services or offline builds.
+
 - Set `network: none` under `build` to disable networking for all `RUN`
   commands while still allowing base image pulls.
 - Use `RUN --network=none` in the Dockerfile to isolate a single step.

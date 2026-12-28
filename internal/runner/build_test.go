@@ -211,7 +211,7 @@ func TestBuildNetworkPolicy(t *testing.T) {
 		{PullAlways, "none", "none"},
 		{PullNever, "default", "none"},
 	} {
-		svc := compose.Service{Name: "app", Build: &compose.Build{Context: dir, Network: tc.mode}}
+		svc := compose.Service{Name: "app", Build: &compose.Build{Context: dir, Network: tc.mode, AllowPrivateHosts: []string{"vpn.example"}}}
 		rec := new(pullRecorder)
 		image, err := tc.policy.buildImage(t.Context(), svc, rec, oci.Options{CacheDir: t.TempDir()})
 		if err != nil {
@@ -220,6 +220,9 @@ func TestBuildNetworkPolicy(t *testing.T) {
 		image.Close()
 		if !strings.Contains(rec.log.String(), "RUN network: "+tc.want) {
 			t.Errorf("%v: %s", tc, rec.log.String())
+		}
+		if got := strings.Contains(rec.log.String(), "RUN private hosts: vpn.example"); got != (tc.want == "public") {
+			t.Errorf("%v: private hosts allowed=%t: %s", tc, got, rec.log.String())
 		}
 	}
 }

@@ -46,10 +46,18 @@ func Run(args []string) int {
 		return nil
 	})
 	noCache := flags.Bool("no-cache", false, "rebuild local images without reusing previous builds")
+	var privateHosts []string
+	flags.Func("allow-private-host", "exact hostname image builds may reach at private addresses, such as behind a VPN (repeatable)", func(v string) error {
+		if v == "" {
+			return errors.New("expected hostname")
+		}
+		privateHosts = append(privateHosts, v)
+		return nil
+	})
 	tui := flags.Bool("tui", true, "show live guest metrics and logs")
 	noTUI := flags.Bool("no-tui", false, "stream prefixed console logs without the dashboard")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE ...] [--env-file FILE] [--profile NAME] config | build [--no-cache] [--pull POLICY] | up [--no-cache] [--no-tui] [--pull POLICY]")
+		fmt.Fprintln(flags.Output(), "Usage: go-compose [-f FILE ...] [--env-file FILE] [--profile NAME] config | build [--no-cache] [--pull POLICY] [--allow-private-host HOST] | up [--no-cache] [--no-tui] [--pull POLICY] [--allow-private-host HOST]")
 		fmt.Fprintln(flags.Output(), "config validates the stack. build prepares local images. up starts the dashboard. Use up --no-tui for console logs.")
 		flags.PrintDefaults()
 	}
@@ -90,7 +98,7 @@ func Run(args []string) int {
 		return 2
 	}
 	validAction := action == "up" || action == "build" || action == "config"
-	if !validAction || (action != "up" && (tuiSet || noTUISet)) || (action == "config" && (pullSet || *noCache)) {
+	if !validAction || (action != "up" && (tuiSet || noTUISet)) || (action == "config" && (pullSet || *noCache || len(privateHosts) > 0)) {
 		flags.Usage()
 		return 2
 	}
@@ -115,11 +123,10 @@ func Run(args []string) int {
 	for _, w := range warnings {
 		fmt.Fprintln(os.Stderr, "warning:", w)
 	}
-	if *noCache {
-		for _, s := range plan {
-			if s.Build != nil {
-				s.Build.NoCache = true
-			}
+	for _, s := range plan {
+		if s.Build != nil {
+			s.Build.NoCache = s.Build.NoCache || *noCache
+			s.Build.AllowPrivateHosts = privateHosts
 		}
 	}
 	if pullSet {

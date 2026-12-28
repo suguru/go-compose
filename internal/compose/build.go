@@ -12,6 +12,8 @@ type Build struct {
 	NoCache                              bool
 	Context, Dockerfile, Target, Network string
 	Args                                 map[string]string
+	// AllowPrivateHosts comes from the CLI, never from the Compose file.
+	AllowPrivateHosts []string
 }
 
 func parseBuild(n *yaml.Node, dir, loc string) (*Build, error) {

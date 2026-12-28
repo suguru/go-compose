@@ -90,15 +90,20 @@ func (p PullPolicy) buildImage(ctx context.Context, s compose.Service, view Obse
 		fmt.Fprintf(stdout, "Building %q\n", file)
 	}
 	network := p != PullNever && s.Build.Network != "none"
+	var privateHosts []string
 	if network {
 		fmt.Fprintln(stdout, "RUN network: public")
+		privateHosts = s.Build.AllowPrivateHosts
+		if len(privateHosts) > 0 {
+			fmt.Fprintf(stdout, "RUN private hosts: %s\n", strings.Join(privateHosts, ", "))
+		}
 	} else {
 		fmt.Fprintln(stdout, "RUN network: none")
 	}
 	result, err := buildkit.Build(withPullLog(ctx, stdout), buildkit.Options{
 		ContextDir: contextDir, Target: s.Build.Target, BuildArgs: s.Build.Args,
 		OutputDir: filepath.Join(dir, "image"), Pull: p != PullNever, Network: network,
-		Stdout: stdout, Stderr: stderr,
+		AllowPrivateHosts: privateHosts, Stdout: stdout, Stderr: stderr,
 	})
 	if err != nil {
 		return nil, err
